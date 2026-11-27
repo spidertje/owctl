@@ -76,6 +76,15 @@ Useful env:
 - `OWCTL_RATELIMIT_MAX` / `OWCTL_RATELIMIT_WINDOW` — API rate limit
   (default 120 req / 60 s per client IP).
 - `OWCTL_ALLOW_OPEN` — set `1` to disable auth (dev/tests only).
+- `OWCTL_SSL_CN` — comma-separated SubjectAltNames for the auto-generated
+  self-signed cert (defaults include `localhost`, `owctl`, and the LAN IPs).
+  Set it when you reach owctl by a hostname, or browsers will warn.
+- `OWCTL_SSH_TRUST_ANY` — set `1` to accept ANY host key when connecting to
+  devices (old behavior, breaks on re-imaged devices). Default is TOFU: the
+  first key seen is pinned; a changed key fails closed with a clear error.
+  Only set this if you understand the MITM trade-off.
+- `OWCTL_CRED_KEY` — base64 Fernet key that encrypts device credentials at
+  rest (see Security model below).
 
 ## Security model
 
@@ -91,9 +100,15 @@ Useful env:
 - **Users**: `GET/POST /api/users`, `PUT/DELETE /api/users/{uid}`,
   `POST /api/users/me/password-change` — admin can create users with
   either role; any user can change their own password.
-- **Device credentials are redacted** and encrypted at rest (Fernet via
-  `OWCTL_CRED_KEY`): `GET /api/devices` returns `has_ssh_password` /
-  `has_luci_pass` booleans, never the raw passwords.
+- **Device credentials are redacted** and encrypted at rest (Fernet):
+  `GET /api/devices` returns `has_ssh_password` / `has_luci_pass` booleans,
+  never the raw passwords. Set `OWCTL_CRED_KEY` (generate:
+  `python -c "from cryptography.fernet import Fernet;print(Fernet.generate_key().decode())"`)
+  — if it is *not* set, owctl auto-generates a key and stores it **inside the
+  same data dir**, so encryption then only guards casual snooping, not a stolen
+  DB/backups. Keep the env key out of the data dir for real protection. Existing
+  users' passwords must be at least 8 characters (unchanged old passwords keep
+  working until next change).
 - **Rate limiting** (429 + `Retry-After`) protects the token endpoint from brute force.
 - **Audit log**: mutating requests (POST/PUT/DELETE/PATCH) are recorded —
   method, path, client IP, timestamp, status — readable at `GET /api/audit/api`.

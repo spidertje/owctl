@@ -413,10 +413,12 @@ def _uci_quote(v) -> str:
 
 
 _ENC_PREFIX = "enc.v1."
+_warned_key_in_db = False
 
 
 def _load_cred_key() -> bytes:
     """32-byte key for device-credential encryption (AES-256)."""
+    global _warned_key_in_db
     env = (os.environ.get("OWCTL_CRED_KEY") or "").strip()
     if env:
         return base64.b64decode(env)
@@ -426,6 +428,12 @@ def _load_cred_key() -> bytes:
             return base64.b64decode(key)
         k = secrets.token_bytes(32)
         owctl.set_setting("cred_key", base64.b64encode(k).decode())
+        if not _warned_key_in_db:
+            _warned_key_in_db = True
+            logging.getLogger("owctl").warning(
+                "OWCTL_CRED_KEY is not set: generated a device-credential key and stored "
+                "it inside the data dir. Anyone who can read the DB or its backups can "
+                "decrypt device credentials. Set OWCTL_CRED_KEY outside the data dir.")
         return k
     except Exception:
         if owctl._FALLBACK_CRED_KEY is None:

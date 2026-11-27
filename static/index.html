@@ -211,6 +211,7 @@ pre{background:#0b111e;border:1px solid var(--line);border-radius:8px;padding:10
   </nav>
   <button class="act" id="theme-btn" onclick="toggleTheme()" title="Toggle theme" style="margin-left:auto">🌓</button>
   <button class="act" onclick="openPassModal()" title="Change my password" style="padding:4px 10px;font-size:12px">Change password</button>
+  <button class="act" onclick="signOut()" title="Sign out of this session" style="padding:4px 10px;font-size:12px">Sign out</button>
   <span id="pending-apply" style="display:none;align-items:center;gap:6px;margin-left:8px">
     <span class="badge b-MEDIUM" id="pending-badge" title="Show pending changes" style="font-size:11px;padding:2px 8px;cursor:pointer" onclick="pendingPanel()"></span>
     <button class="act pri" id="pending-apply-btn" onclick="applyAllPending()" style="padding:4px 10px;font-size:12px">Apply pending changes</button>
@@ -1912,6 +1913,24 @@ async function renderAlerts(){
     <label><input type="checkbox" id="al-wh-en" ${ch.webhook&&ch.webhook.enabled?'checked':''}> enabled</label>
     <div class="row" style="margin-top:8px"><div style="flex:1"><label>URL</label><input id="al-wh-url" value="${esc(ch.webhook&&ch.webhook.url)}" placeholder="https://example.com/hook"></div></div>
   </div>
+  <div class="card fsec"><h3>ntfy</h3>
+    <label><input type="checkbox" id="al-nf-en" ${ch.ntfy&&ch.ntfy.enabled?'checked':''}> enabled</label>
+    <div class="row" style="margin-top:8px">
+      <div><label>Server</label><input id="al-nf-server" value="${esc((ch.ntfy&&ch.ntfy.server)||'https://ntfy.sh')}"></div>
+      <div><label>Topic</label><input id="al-nf-topic" value="${esc(ch.ntfy&&ch.ntfy.topic)}" placeholder="owctl-alerts"></div>
+    </div>
+  </div>
+  <div class="card fsec"><h3>Pushover</h3>
+    <label><input type="checkbox" id="al-po-en" ${ch.pushover&&ch.pushover.enabled?'checked':''}> enabled</label>
+    <div class="row" style="margin-top:8px">
+      <div><label>App token</label><input id="al-po-token" type="password" value="${esc(ch.pushover&&ch.pushover.token)}"></div>
+      <div><label>User key</label><input id="al-po-user" type="password" value="${esc(ch.pushover&&ch.pushover.user_key)}"></div>
+    </div>
+  </div>
+  <div class="card fsec"><h3>Discord</h3>
+    <label><input type="checkbox" id="al-dc-en" ${ch.discord&&ch.discord.enabled?'checked':''}> enabled</label>
+    <div class="row" style="margin-top:8px"><div style="flex:1"><label>Webhook URL</label><input id="al-dc-url" type="password" value="${esc(ch.discord&&ch.discord.webhook_url)}" placeholder="https://discord.com/api/webhooks/…"></div></div>
+  </div>
   <div class="row fsec"><button class="act pri" id="al-save">Save alerting config</button></div>
   <h3 style="margin-top:20px">Recent alerts</h3><div id="al-log"></div>`;
   const v=id=>document.getElementById(id).value;
@@ -1921,7 +1940,10 @@ async function renderAlerts(){
       dashboard:b('al-dash'),
       email:{enabled:b('al-em-en'),smtp_host:v('al-em-host'),smtp_port:parseInt(v('al-em-port'))||587,use_tls:true,user:v('al-em-user'),password:v('al-em-pass'),from:v('al-em-from'),to:v('al-em-to')},
       telegram:{enabled:b('al-tg-en'),token:v('al-tg-token'),chat_id:v('al-tg-chat')},
-      webhook:{enabled:b('al-wh-en'),url:v('al-wh-url')}}};
+      webhook:{enabled:b('al-wh-en'),url:v('al-wh-url')},
+      ntfy:{enabled:b('al-nf-en'),server:v('al-nf-server')||'https://ntfy.sh',topic:v('al-nf-topic')},
+      pushover:{enabled:b('al-po-en'),token:v('al-po-token'),user_key:v('al-po-user')},
+      discord:{enabled:b('al-dc-en'),webhook_url:v('al-dc-url')}}};
     await api('/alerts/config',{method:'PUT',body:JSON.stringify(next)});
     toast('Alerting config saved');
   };
@@ -2014,6 +2036,17 @@ async function tryLogin(){
   }catch(e){if(err)err.textContent='Network error';}
 }
 function showAdminUI(){document.querySelectorAll('.adm-only').forEach(el=>el.style.display='');onboarding&&onboarding()}
+async function signOut(){
+  // Revoke server-side first so the stolen/stale token dies with this click,
+  // even if the localStorage wipe below somehow fails.
+  try{await api('/auth/logout',{method:'POST'})}catch(e){}
+  stopPolling();
+  localStorage.removeItem('owctl_session');localStorage.removeItem('owctl_role');
+  TOKEN='';ROLE='';
+  document.querySelector('main').style.display='none';
+  toast('Signed out');
+  _freshGate();
+}
 function bootApp(){
   if(TOKEN){
     verifySession(TOKEN).then(ok=>{
@@ -3400,7 +3433,7 @@ async function saveSettings(){
   if(!auditEl||!gwEl||!apwEl){ toast('Settings not ready yet',true); return; }
   const body={ audit_interval_min:parseInt(auditEl.value||0)||30, network_gateway:(gwEl.value===''?null:parseInt(gwEl.value)) };
   const pw=(apwEl.value||'').trim();
-  if(pw && pw.length<4){ result.innerHTML='<p class="bad small">Admin password must be at least 4 characters (or leave blank to keep current).</p>'; return; }
+  if(pw && pw.length<8){ result.innerHTML='<p class="bad small">Admin password must be at least 8 characters (or leave blank to keep current).</p>'; return; }
   if(pw) body.admin_password=pw;
   result.innerHTML='<p class="small muted">Saving…</p>';
   try{
@@ -3448,7 +3481,7 @@ function openPassModal(){
       '<p class="small muted" style="margin:0 0 14px">Applies to your account only.</p>'+
       '<div style="display:flex;flex-direction:column;gap:10px">'+
         '<label class="small muted">Current password<input id="pc-cur" type="password" autocomplete="current-password" style="width:100%;margin-top:4px;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--panel2);color:var(--tx)"></label>'+
-        '<label class="small muted">New password (min 4 chars)<input id="pc-new" type="password" autocomplete="new-password" style="width:100%;margin-top:4px;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--panel2);color:var(--tx)"></label>'+
+        '<label class="small muted">New password (min 8 chars)<input id="pc-new" type="password" autocomplete="new-password" style="width:100%;margin-top:4px;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--panel2);color:var(--tx)"></label>'+
         '<label class="small muted">Confirm new password<input id="pc-conf" type="password" autocomplete="new-password" style="width:100%;margin-top:4px;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--panel2);color:var(--tx)"></label>'+
         '<div id="pc-err" class="lg-err" role="alert"></div>'+
         '<div class="row" style="justify-content:flex-end;gap:8px">'+
@@ -3469,7 +3502,7 @@ async function submitMyPass(){
   const go=document.getElementById('pc-go');
   err.textContent='';
   if(!cur){err.textContent='Enter your current password';return;}
-  if(nw.length<4){err.textContent='New password must be at least 4 characters';return;}
+  if(nw.length<8){err.textContent='New password must be at least 8 characters';return;}
   if(nw!==cf){err.textContent='New passwords do not match';return;}
   go.disabled=true;
   try{
@@ -3482,9 +3515,9 @@ async function submitMyPass(){
   }catch(e){err.textContent=e.message||String(e);go.disabled=false;}
 }
 async function resetUserPass(uid){
-  const pw=prompt('New password for this user (min 4 chars):');
+  const pw=prompt('New password for this user (min 8 chars):');
   if(pw===null)return;
-  if((pw||'').length<4){toast('Password must be at least 4 characters',true);return;}
+  if((pw||'').length<8){toast('Password must be at least 8 characters',true);return;}
   try{await api('/users/'+uid,{method:'PUT',body:JSON.stringify({password:pw})});toast('Password reset');}
   catch(e){toast(e.message,true);}
 }

@@ -12,7 +12,6 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 def parse_spec(spec):
-    import ipaddress
     ips = []
     for part in re.split(r"[,\s]+", (spec or "").strip()):
         if not part:

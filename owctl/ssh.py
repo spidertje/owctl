@@ -206,7 +206,6 @@ def enrich_device_error(dev, err_text: str, failed_cmd: str) -> str:
             firmware = dev.get("firmware")
 
     host = dev.get("host") if isinstance(dev, dict) else ""
-    name = dev.get("name") if isinstance(dev, dict) else ""
 
     # Extract the binary/command that was not found
     # Common patterns: "ash: base64: not found", "/bin/ash: base64: not found", "command not found: base64"

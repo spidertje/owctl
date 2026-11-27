@@ -5,9 +5,9 @@ Contract:
 - GET /api/auth/status: needs_setup True on a fresh instance, False once a
   password is set.
 - POST /api/auth/setup:
-    * password == confirm, len >= 4  -> 200 + session (logged in as admin).
+    * password == confirm, len >= 8  -> 200 + session (logged in as admin).
     * mismatch                       -> 400 "do not match".
-    * too short (< 4)                -> 400.
+    * too short (< 8)                -> 400.
     * after setup, a second call     -> 409 (already set).
 - After setup, normal /api/auth/login works with the chosen password.
 - The dashboard ships the confirm field + setup-mode JS (node --check valid).
@@ -50,7 +50,7 @@ def main():
           f"{st.status_code} {st.text[:80]}")
 
     # setup: mismatch -> 400
-    bad = c.post("/api/auth/setup", json={"password": "abcd", "confirm": "wxyz"})
+    bad = c.post("/api/auth/setup", json={"password": "abcdefgh", "confirm": "wxyzwxyz"})
     check("setup mismatch -> 400", bad.status_code == 400, f"{bad.status_code} {bad.text[:80]}")
     check("setup mismatch -> message about match", "match" in bad.json().get("detail", "").lower(), bad.json().get("detail", ""))
 
@@ -59,7 +59,7 @@ def main():
     check("setup too-short -> 400", short.status_code == 400, f"{short.status_code} {short.text[:80]}")
 
     # setup: correct -> 200 + session
-    good = c.post("/api/auth/setup", json={"password": "hunter2", "confirm": "hunter2"})
+    good = c.post("/api/auth/setup", json={"password": "hunter22", "confirm": "hunter22"})
     gj = good.json()
     check("setup ok -> 200 + session", good.status_code == 200 and "session" in gj, f"{good.status_code} {good.text[:80]}")
     check("setup ok -> role admin", gj.get("role") == "admin", gj.get("role", ""))
@@ -69,11 +69,11 @@ def main():
     check("status -> needs_setup False after setup", st2.json().get("needs_setup") is False, st2.text[:80])
 
     # second setup -> 409
-    dup = c.post("/api/auth/setup", json={"password": "other4", "confirm": "other4"})
+    dup = c.post("/api/auth/setup", json={"password": "other444", "confirm": "other444"})
     check("second setup -> 409", dup.status_code == 409, f"{dup.status_code} {dup.text[:80]}")
 
     # login with the chosen password works
-    lg = c.post("/api/auth/login", json={"username": "admin", "password": "hunter2"})
+    lg = c.post("/api/auth/login", json={"username": "admin", "password": "hunter22"})
     check("login with setup password -> 200", lg.status_code == 200 and "session" in lg.json(), f"{lg.status_code} {lg.text[:80]}")
     lgw = c.post("/api/auth/login", json={"username": "admin", "password": "wrong"})
     check("login wrong password -> 401", lgw.status_code == 401, f"{lgw.status_code}")

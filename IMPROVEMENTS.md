@@ -17,9 +17,9 @@
 # owctl Improvements & Plan of Attack
 
 ## Current State
-- 1,229 Py + 715 HTML = 1,944 lines
-- 6 tabs, 128K DB, 33/33 tests pass
-- 2 devices, ~15 features complete
+- ~8,200 Py (owctl package) + ~3,900 HTML lines
+- 9 tabs; auth with roles + route-role completeness test; TLS mandatory
+- test_e2e + 60 standalone check scripts, all green (run: `for f in tests/test_e2e.py tests/checks_*.py; do .venv/bin/python $f || break; done`)
 
 ---
 

@@ -495,9 +495,23 @@ async def update_device(request: Request, did: int):
     return {"ok": True}
 
 
+# Tables scoped by device_id: removing a device must leave no rows behind
+# (the old code cleared only active_findings, so device_status, heartbeats,
+# traffic, config history etc. accumulated orphans forever). Code-controlled
+# names only — never user input.
+_DEVICE_SCOPED_TABLES = (
+    "config_hashes", "findings", "active_findings", "log_entries", "backups",
+    "config_history", "traffic_samples", "device_heartbeats", "offline_events",
+    "owctl_actions", "dhcp", "dns", "dyndns", "qos", "fw_rules",
+    "device_status", "pending_applies", "vlans_devices", "routes_devices")
+
+
 @owctl.app.delete("/api/devices/{did}")
 def delete_device(did: int):
-    owctl.execute("DELETE FROM active_findings WHERE device_id=?", (did,))
+    if not owctl.q("SELECT id FROM devices WHERE id=?", (did,)):
+        raise HTTPException(404, "device not found")
+    for table in _DEVICE_SCOPED_TABLES:
+        owctl.execute(f"DELETE FROM {table} WHERE device_id=?", (did,))
     owctl.execute("DELETE FROM devices WHERE id=?", (did,))
     # Drop the in-memory heartbeat state for this device so the dict doesn't
     # grow unboundedly as devices are added/removed over time.
@@ -836,6 +850,9 @@ async def fleet_routes_delete(request: Request):
             results.append({"device_id": did, "name": cur[0]["name"], "ok": False, "error": str(e)})
     if rid:
         owctl.execute("DELETE FROM routes WHERE id=?", (rid,))
+        # Drop any membership rows for devices whose per-device delete failed —
+        # otherwise they dangle against a route id that no longer exists.
+        owctl.execute("DELETE FROM routes_devices WHERE route_id=?", (rid,))
     ok = sum(1 for r in results if r["ok"])
     return {"ok": ok, "failed": len(results) - ok, "results": results}
 
@@ -2183,7 +2200,7 @@ async def users_update(uid: int, request: Request):
         updates["role"] = d["role"]
     if "enabled" in d:
         updates["enabled"] = int(bool(d["enabled"]))
-    if "password" in d and d["password"]:
+    if d.get("password"):
         pw = str(d["password"])
         err = owctl._password_policy_error(pw)
         if err:
@@ -2295,7 +2312,7 @@ async def settings_put(request: Request):
     d = await request.json()
     if "audit_interval_min" in d:
         owctl.set_setting("audit_interval_min", str(int(d["audit_interval_min"])))
-    if "admin_password" in d and d["admin_password"]:
+    if d.get("admin_password"):
         ap_err = owctl._password_policy_error(str(d["admin_password"]))
         if ap_err:
             raise HTTPException(400, ap_err)

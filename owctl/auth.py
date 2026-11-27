@@ -64,12 +64,12 @@ def _hash_password(password: str) -> str:
 def _password_policy_error(password: str):
     """Return a 400-detail string when a password violates policy, else None.
 
-    - min 4 chars (matches setup/change/create/dashboard)
+    - min 8 chars (matches setup/change/create/dashboard)
     - bcrypt truncates at 72 bytes, so cap explicitly rather than silently
       hashing a truncated secret.
     """
-    if len(password) < 4:
-        return "password must be at least 4 characters"
+    if len(password) < 8:
+        return "password must be at least 8 characters"
     if len(password.encode("utf-8")) > 72:
         return "password must be at most 72 bytes (UTF-8)"
     return None

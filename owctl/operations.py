@@ -21,7 +21,6 @@ def ensure_server_key():
 
 
 def _key_pub_line():
-    import paramiko
     k = paramiko.RSAKey.from_private_key_file(ensure_server_key())
     return f"{k.get_name()} {k.get_base64()} owctl"
 
