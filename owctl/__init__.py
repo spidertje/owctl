@@ -619,6 +619,7 @@ valid_pubkey = _wgmod.valid_pubkey
 build_wg_iface_cmds = _wgmod.build_wg_iface_cmds
 build_wg_peer_cmds = _wgmod.build_wg_peer_cmds
 gen_wg_keys = _wgmod.gen_wg_keys
+wg_redact = _wgmod.wg_redact
 read_wireguard = _wgmod.read_wireguard
 do_wg_interface = _wgmod.do_wg_interface
 do_wg_peer = _wgmod.do_wg_peer

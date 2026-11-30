@@ -703,7 +703,7 @@ async def wireguard_list():
             out.append(wg)
         except Exception as e:
             out.append({"device": dev["name"], "host": dev["host"],
-                        "interfaces": [], "error": str(e)})
+                        "interfaces": [], "error": owctl.wg_redact(str(e))})
     return {"devices": out}
 
 
@@ -851,7 +851,7 @@ async def wireguard_link(request: Request):
     try:
         keys_a = owctl.gen_wg_keys(dev_a)
         if isinstance(keys_a, str):
-            errors["device_a"] = keys_a
+            errors["device_a"] = owctl.wg_redact(str(keys_a))
             keys_a = None
     except Exception as e:
         errors["device_a"] = f"key gen: {e}"
@@ -860,7 +860,7 @@ async def wireguard_link(request: Request):
     try:
         keys_b = owctl.gen_wg_keys(dev_b)
         if isinstance(keys_b, str):
-            errors["device_b"] = keys_b
+            errors["device_b"] = owctl.wg_redact(str(keys_b))
             keys_b = None
     except Exception as e:
         errors["device_b"] = f"key gen: {e}"
@@ -878,7 +878,7 @@ async def wireguard_link(request: Request):
             r = owctl.do_wg_interface(dev_a, iface, address=ip_a, private_key=keys_a[0], apply=True)
             results.append({"device": dev_a["name"], "action": "interface", "ok": True, **r})
         except Exception as e:
-            results.append({"device": dev_a["name"], "action": "interface", "ok": False, "error": str(e)})
+            results.append({"device": dev_a["name"], "action": "interface", "ok": False, "error": owctl.wg_redact(str(e))})
 
     # Apply interface on B
     if keys_b:
@@ -886,7 +886,7 @@ async def wireguard_link(request: Request):
             r = owctl.do_wg_interface(dev_b, iface, address=ip_b, private_key=keys_b[0], apply=True)
             results.append({"device": dev_b["name"], "action": "interface", "ok": True, **r})
         except Exception as e:
-            results.append({"device": dev_b["name"], "action": "interface", "ok": False, "error": str(e)})
+            results.append({"device": dev_b["name"], "action": "interface", "ok": False, "error": owctl.wg_redact(str(e))})
 
     # Apply peer A -> B (A's config has B as peer)
     if keys_a and keys_b:
@@ -897,7 +897,7 @@ async def wireguard_link(request: Request):
                                  endpoint=f"{dev_b['host']}:51820", keepalive=25, apply=True)
             results.append({"device": dev_a["name"], "action": "peer", "ok": True, **r})
         except Exception as e:
-            results.append({"device": dev_a["name"], "action": "peer", "ok": False, "error": str(e)})
+            results.append({"device": dev_a["name"], "action": "peer", "ok": False, "error": owctl.wg_redact(str(e))})
 
     # Apply peer B -> A (B's config has A as peer)
     if keys_a and keys_b:
@@ -908,7 +908,7 @@ async def wireguard_link(request: Request):
                                  endpoint=f"{dev_a['host']}:51820", keepalive=25, apply=True)
             results.append({"device": dev_b["name"], "action": "peer", "ok": True, **r})
         except Exception as e:
-            results.append({"device": dev_b["name"], "action": "peer", "ok": False, "error": str(e)})
+            results.append({"device": dev_b["name"], "action": "peer", "ok": False, "error": owctl.wg_redact(str(e))})
 
     ok_count = sum(1 for r in results if r.get("ok"))
     return {"ok": ok_count == len(results) and len(results) == 4,
@@ -940,7 +940,7 @@ async def wireguard_delete(request: Request):
         r = owctl.do_wg_delete(dev, kind, section, apply=True)
         results = [{"device": dev["name"], "ok": True, **r}]
     except Exception as e:
-        results = [{"device": dev["name"], "ok": False, "error": str(e)}]
+        results = [{"device": dev["name"], "ok": False, "error": owctl.wg_redact(str(e))}]
     # Remove from DB
     if kind == "interface":
         owctl.execute("DELETE FROM wg_interfaces WHERE device_id=? AND section=?", (device_id, section))

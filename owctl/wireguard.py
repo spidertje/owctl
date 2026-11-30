@@ -442,3 +442,16 @@ def do_wg_delete(dev: dict, kind: str, section: str, apply: bool = True) -> dict
     owctl._run_ssh(dev, cmd_str, action, detail, f"WireGuard {kind} delete")
     owctl.set_pending(dev, "wireguard", apply)
     return {"device": dev["name"], "ok": True, "kind": kind, "section": section}
+
+# Any run of >=40 base64 chars in device output is key-shaped (WG private keys
+# are 44-char base64); a failed `uci set` echoes the offending line, so scrub
+# error text before it reaches an API response or the action log.
+_WG_KEY_RX = re.compile(r"[A-Za-z0-9+/]{40,}={0,2}")
+
+
+def wg_redact(text: str) -> str:
+    """Redact key-shaped base64 runs from an error string."""
+    try:
+        return _WG_KEY_RX.sub("[redacted]", text or "")
+    except Exception:
+        return "[redaction failed]"
