@@ -2876,3 +2876,43 @@ def dyndns_force(eid: int):
         raise HTTPException(502, owctl.enrich_device_error(dev[0], str(e), "dyndns_force"))
     after = owctl.q("SELECT last_ip, last_update, last_result FROM dyndns WHERE id=?", (eid,))
     return {"ok": True, "wan_ip": st.get("wan_ip"), **after[0]}
+
+@owctl.app.get("/api/adoption/candidates")
+async def adoption_candidates():
+    """Get sweep candidates not already enrolled (read-only, not admin-gated)."""
+    result = owctl.list_candidates()
+    if "error" in result:
+        raise HTTPException(502, result["error"])
+    return result
+
+@owctl.app.post("/api/adoption/enroll")
+async def adoption_enroll(request: Request):
+    """Guided enroll of a newly discovered OpenWrt box.
+
+    Body: host (required), name (?), role (? default ap),
+          ssh_user (? default root), ssh_password (?), ssh_port (? default 22)
+    """
+    d = await request.json()
+    host = (d.get("host") or "").strip()
+    name = (d.get("name") or "").strip()
+    role = (d.get("role") or "ap").strip().lower()
+    ssh_user = (d.get("ssh_user") or "root").strip()
+    ssh_password = d.get("ssh_password")
+    ssh_port = int(d.get("ssh_port") or 22)
+
+    if not host:
+        raise HTTPException(400, "host is required")
+
+    # Default name if omitted: 'openwrt-' + last octet of host IP
+    if not name:
+        try:
+            last_octet = host.split(".")[-1]
+            name = f"openwrt-{last_octet}"
+        except (IndexError, ValueError):
+            name = "openwrt-unknown"
+
+    result = owctl.enroll_device(host, name, role, ssh_user, ssh_password, ssh_port)
+    if result.get("ok"):
+        return {"ok": True, "device": result["device"], "steps": result["steps"]}
+    else:
+        raise HTTPException(409, f"duplicate host {host}") if "already registered" in (result.get("steps", [{}])[0].get("error", "")) else HTTPException(400, result.get("steps", [{}])[0].get("error", "enroll failed"))

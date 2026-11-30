@@ -525,6 +525,11 @@ _sweepmod = _owctl_il.import_module('owctl.sweep')
 parse_spec = _sweepmod.parse_spec
 _probe = _sweepmod._probe
 run_sweep = _sweepmod.run_sweep
+
+_owctl_sys.modules.pop('owctl.adoption', None)
+_adoptionmod = _owctl_il.import_module('owctl.adoption')
+list_candidates = _adoptionmod.list_candidates
+enroll_device = _adoptionmod.enroll_device
 _owctl_sys.modules.pop('owctl.operations', None)
 _operationsmod = _owctl_il.import_module('owctl.operations')
 ensure_server_key = _operationsmod.ensure_server_key
