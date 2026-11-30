@@ -6,7 +6,7 @@ from fastapi import HTTPException, Body
 
 
 def parse_dhcp_ipv6(dhcp_uci_show):
-    """Parse \`uci show dhcp\` output extracting per-section ipv6 service modes.
+    r"""Parse \`uci show dhcp\` output extracting per-section ipv6 service modes.
 
     For each section of type odhcpd (line shaped \`dhcp.lan=odhcpd\`),
     returns a dict with keys: section, ra, dhcpv6, ndp.
@@ -97,7 +97,7 @@ def parse_wan6_status(ubus_json):
 
 
 def read_ipv6(dev):
-    """SSH reader: runs \`uci show dhcp\`, \`uci show network\`, \`ubus call network.interface.wan6 status\`.
+    r"""SSH reader: runs \`uci show dhcp\`, \`uci show network\`, \`ubus call network.interface.wan6 status\`.
 
     Combines into {'device', 'lan_sections': [...], 'wan6': {...}, 'wan6_status': {...}}.
     SSH failure -> {'device','error'} never raise.
@@ -239,7 +239,7 @@ def ipv6_get():
             results[dev["id"]] = {"device": dev["name"], "error": "luci-only device skipped"}
         else:
             try:
-                parsed = read_ipv6(dev)
+                parsed = owctl.read_ipv6(dev)
                 if isinstance(parsed, dict) and parsed.get("error"):
                     entry = parsed
                 else:
@@ -272,12 +272,13 @@ async def ipv6_apply(body: Ipv6ApplyBody = Body(...)):
     dhcpv6 = body.dhcpv6
     ndp = body.ndp
     device_ids = body.device_ids or []
-    # Validate section name
+    # Validate section name (400 before any SSH work)
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,63}", section):
-        return {"ok_count": 0, "fail_count": len(devices) if devices else 0, "results": [{"device": "", "ok": False, "error": f"invalid section name {section!r}"}]}
+        raise HTTPException(400, f"invalid section name {section!r}")
     # Determine which devices to target
     if device_ids:
-        devices = [dev for dev in owctl.q("SELECT * FROM devices ORDER BY id") if str(dev["id"]) in device_ids]
+        want = {str(d) for d in device_ids}
+        devices = [dev for dev in owctl.q("SELECT * FROM devices ORDER BY id") if str(dev["id"]) in want]
     else:
         devices = [dev for dev in owctl.q("SELECT * FROM devices ORDER BY id") if dev.get("access") == "ssh"]
     results = []
@@ -285,7 +286,7 @@ async def ipv6_apply(body: Ipv6ApplyBody = Body(...)):
     fail_count = 0
     for dev in devices:
         try:
-            do_ipv6_apply(dev, section, ra, dhcpv6, ndp, apply=True)
+            owctl.do_ipv6_apply(dev, section, ra, dhcpv6, ndp, apply=True)
             owctl.set_pending(dev, "network", True)
             ok_count += 1
             results.append({"device": dev["name"], "ok": True})
