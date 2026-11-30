@@ -226,10 +226,21 @@ def read_temp(dev):
 
 @owctl.app.get("/api/sensors/bandwidth")
 def sensors_bandwidth_get():
-    """GET /api/sensors/bandwidth — fan-out owctl.read_bandwidth over SSH devices."""
-    devices = owctl.q("SELECT * FROM devices WHERE access='ssh'")
+    """GET /api/sensors/bandwidth — fan-out owctl.read_bandwidth over SSH devices.
+    Non-SSH devices return error entries.
+    """
+    devices = owctl.q("SELECT * FROM devices ORDER BY id")
     results, ok_count, fail_count = [], 0, 0
     for dev in devices:
+        if dev.get("access") != "ssh":
+            fail_count += 1
+            results.append({
+                "device": dev.get("name", "unknown"),
+                "installed": False,
+                "clients": [],
+                "error": "luci-only device skipped",
+            })
+            continue
         try:
             entry = owctl.read_bandwidth(dev)
             if "error" in entry and entry.get("clients") == [] and not entry.get("installed", False):
