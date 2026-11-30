@@ -74,6 +74,8 @@ _ADMIN_ONLY_PATHS = {
     # crontab fleet management
     "/api/crontab",
     "/api/crontab/remove",
+    # sensors (bandwidth store, logs collect)
+    "/api/sensors/bandwidth/store", "/api/sensors/logs/collect",
 }
 
 

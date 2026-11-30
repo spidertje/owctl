@@ -126,6 +126,13 @@ init_db()
 _setup_logging()
 import faulthandler
 faulthandler.enable(file=sys.stderr, all_threads=True)
+# ── sensors ──────────────────────────────────────────────────────────
+import owctl.sensors  # noqa: F401
+parse_nlbwmon = owctl.sensors.parse_nlbwmon
+parse_logread = owctl.sensors.parse_logread
+read_bandwidth = owctl.sensors.read_bandwidth
+read_logs = owctl.sensors.read_logs
+read_temp = owctl.sensors.read_temp
 # ── app infrastructure (handlers, limiter, TLS) ──
 @app.exception_handler(Exception)
 async def _unhandled_exception_handler(request: Request, exc: Exception):
@@ -1022,3 +1029,6 @@ def main():
         print(f"owctl: SERVER CRASHED — {e} (see {LOG_PATH})", file=sys.stderr); sys.exit(4)
     finally:
         _ow._shutdown_event.set(); logger.info("owctl stopped")
+
+# ── sensors ──────────────────────────────────────────────────────────
+import owctl.sensors  # noqa: F401, creates sensors module in namespace

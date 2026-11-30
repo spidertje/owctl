@@ -104,6 +104,12 @@ def init_db():
     execute("""CREATE TABLE IF NOT EXISTS traffic_samples(
         id INTEGER PRIMARY KEY AUTOINCREMENT, device_id INTEGER, ts TEXT,
         iface TEXT, rx_bytes INTEGER, tx_bytes INTEGER)""")
+    execute("""CREATE TABLE IF NOT EXISTS bandwidth_samples(
+        id INTEGER PRIMARY KEY AUTOINCREMENT, device_id INTEGER, ts TEXT,
+        key TEXT, bytes_total INTEGER, packets INTEGER)""")
+    execute("""CREATE TABLE IF NOT EXISTS device_logs(
+        id INTEGER PRIMARY KEY AUTOINCREMENT, device_id INTEGER, ts TEXT,
+        msg TEXT)""")
     execute("""CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT)""")
     execute("""CREATE TABLE IF NOT EXISTS device_heartbeats(
         id INTEGER PRIMARY KEY AUTOINCREMENT, device_id INTEGER, ts TEXT, online INTEGER)""")
