@@ -100,17 +100,18 @@ def _prune_retention():
     try:
         from datetime import timedelta
         import os
-        def keep(table, env_var, default_days):
+        def keep(table, env_var, default_days, ts_col="ts"):
             val = os.environ.get(env_var)
-            if val is not None:
-                try:
-                    days = int(val)
-                except ValueError:
-                    days = default_days
-            else:
+            try:
+                days = int(val) if val is not None else default_days
+            except ValueError:
                 days = default_days
             cut = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
-            owctl.execute(f"DELETE FROM {table} WHERE ts < ?", (cut,))
+            # Per-table isolation: one table's schema hiccup must not abort the rest.
+            try:
+                owctl.execute(f"DELETE FROM {table} WHERE {ts_col} < ?", (cut,))
+            except sqlite3.OperationalError as exc:
+                logger.warning("retention prune skipped %s: %s", table, exc)
             return days
         pruned = {}
         pruned["findings"] = keep("findings", "OWCTL_KEEP_FINDINGS_DAYS", 120)
@@ -121,15 +122,15 @@ def _prune_retention():
         # New tables below
         pruned["log_entries"] = keep("log_entries", "OWCTL_LOG_KEEP_DAYS", 30)
         pruned["traffic_samples"] = keep("traffic_samples", "OWCTL_TRAFFIC_KEEP_DAYS", 14)
-        pruned["offline_events"] = keep("offline_events", "OWCTL_OFFLINE_KEEP_DAYS", 90)
+        # offline_events has no ts column; age it on went_offline.
+        pruned["offline_events"] = keep("offline_events", "OWCTL_OFFLINE_KEEP_DAYS", 90,
+                                        ts_col="went_offline")
         pruned["alert_log"] = keep("alert_log", "OWCTL_ALERT_KEEP_DAYS", 90)
-        # config_hashes: keep 180 days IF it has a timestamp column (it does: ts TEXT)
+        # config_hashes: 180 days (has ts TEXT)
         pruned["config_hashes"] = keep("config_hashes", "OWCTL_CONFIG_HASHES_DAYS", 180)
         # backups: keep 90 days of rows only; NEVER auto-delete backup FILES on disk
         # (file retention is separate in _prune_backup_copies)
-        backup_cut = (datetime.now(timezone.utc) - timedelta(days=90)).strftime("%Y-%m-%d %H:%M:%S")
-        owctl.execute("DELETE FROM backups WHERE ts < ?", (backup_cut,))
-        pruned["backups"] = 90
+        pruned["backups"] = keep("backups", "OWCTL_BACKUP_KEEP_DAYS", 90)
         logger.info("retention prune done (keep: %s)",
                     ", ".join(f"{k} {v}d" for k, v in pruned.items()))
         return {"ok": True, "keep_days": pruned}

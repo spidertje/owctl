@@ -22,8 +22,9 @@ if esc_idx >= 0:
     check("esc function exists", True)
     # Exact mapping assertions (a bare "contains char" check is vacuous:
     # quotes appear in the line regardless of what they map to).
-    check("esc maps \" to &quot;", '"\'":\'&quot;\'' in esc_line)
-    check("esc maps ' to &#39;", "'\"':&#39;"[:-1] in esc_line or "'\"':'&#39;'" in esc_line)
+    _DQ, _SQ = chr(34), chr(39)  # avoid quote-swapping slips in literals
+    check("esc maps \" to &quot;", (_SQ + _DQ + _SQ + ":'&quot;'") in esc_line)
+    check("esc maps ' to &#39;", (_DQ + _SQ + _DQ + ":'&#39;'") in esc_line)
     check("esc maps ` to &#96;", "'`':'&#96;'" in esc_line)
     # Character class must include all six targets.
     check("esc char class covers &<>\"'`",
