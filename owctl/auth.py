@@ -56,6 +56,8 @@ _ADMIN_ONLY_PATHS = {
     # WireGuard fabric
     "/api/wireguard/interface", "/api/wireguard/peer",
     "/api/wireguard/link", "/api/wireguard/delete",
+    # guest network (fleet-wide SSID+VLAN+isolation)
+    "/api/guest-network/apply", "/api/guest-network/remove",
 }
 
 
@@ -148,7 +150,7 @@ def _normalize_path(pattern):
     entry (observer-allowed /api/devices/{did}/check never matched)."""
     parts = re.split(r"(/\{[^/}]+\})", pattern)
     out = ["/[^/]+" if re.fullmatch(r"/\{[^/}]+\}", p) else re.escape(p)
-         for p in parts]
+           for p in parts]
     return "".join(out) + "$"
 
 

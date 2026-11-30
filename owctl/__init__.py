@@ -577,6 +577,12 @@ do_guest_wifi = _routingmod.do_guest_wifi
 do_upgrade = _routingmod.do_upgrade
 do_reboot = _routingmod.do_reboot
 check_device = _routingmod.check_device
+_owctl_sys.modules.pop('owctl.guestnet', None)
+_guestnetmod = _owctl_il.import_module('owctl.guestnet')
+build_guest_plan = _guestnetmod.build_guest_plan
+apply_guest_network = _guestnetmod.apply_guest_network
+read_guest_network = _guestnetmod.read_guest_network
+remove_guest_network = _guestnetmod.remove_guest_network
 _owctl_sys.modules.pop('owctl.dhcp', None)
 _dhcpmod = _owctl_il.import_module('owctl.dhcp')
 parse_dhcp_leases = _dhcpmod.parse_dhcp_leases

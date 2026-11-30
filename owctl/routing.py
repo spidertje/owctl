@@ -697,11 +697,16 @@ def do_mesh(dev, cfg, apply: bool = True):
     return {"device": dev["name"], "ok": True, "enabled": True, "backend": "meshd"}
 
 
-def do_guest_wifi(dev, ssid, password, vlan_id=None, apply: bool = True):
+def do_guest_wifi(dev, ssid, password, vlan_id=None, apply: bool = True, radio=None, iface=None):
     """Create a guest WiFi interface on a device. Requires wireless-capable device.
-    apply=False commits the wireless config without bringing up the radio (LuCI 'Save')."""
+    apply=False commits the wireless config without bringing up the radio (LuCI 'Save').
+    radio: defaults to 'radio0'; iface: defaults to 'guest_' + slugified SSID."""
     if dev["access"] != "ssh":
         raise HTTPException(400, "guest WiFi requires SSH access")
+    if radio is None:
+        radio = "radio0"
+    if iface is None:
+        iface = "guest_" + owctl._uci_slug(ssid) if ssid else "guest_guest"
     c = owctl._ssh_connect(dev)
     try:
         # Check if device has wireless
@@ -712,11 +717,11 @@ def do_guest_wifi(dev, ssid, password, vlan_id=None, apply: bool = True):
         # Generate UCI config for guest WiFi. Reuse the shared helpers so the
         # SSID/password/section name are shell-safe: a quote or backtick in the
         # SSID or password can no longer break out of the `uci set` line.
-        iface_name = "guest_" + owctl._uci_slug(ssid) if ssid else "guest_guest"
+        iface_name = iface
         sq = owctl._uci_quote
         vlan_net = f"vlan_{re.sub(r'[^0-9]', '', str(vlan_id))}" if vlan_id else None
         cmd = f"""uci set wireless.{iface_name}=wifi-iface
-uci set wireless.{iface_name}.device={sq('radio0')}
+uci set wireless.{iface_name}.device={sq(radio)}
 uci set wireless.{iface_name}.network={sq('lan')}"""
         if vlan_net:
             cmd += f"\nuci set wireless.{iface_name}.network={sq(vlan_net)}"

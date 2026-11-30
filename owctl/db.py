@@ -196,6 +196,14 @@ def init_db():
         endpoint TEXT,
         applied_at TEXT,
         UNIQUE(device_id, section))""")
+    # Guest network (logical one-network object): single spec row + per-device realization
+    execute("""CREATE TABLE IF NOT EXISTS guest_network(
+        id INTEGER PRIMARY KEY, ssid TEXT, vlan_id INTEGER, subnet TEXT,
+        dhcp INTEGER, isolate INTEGER, applied_at TEXT)""")
+    execute("""CREATE TABLE IF NOT EXISTS guest_devices(
+        id INTEGER PRIMARY KEY AUTOINCREMENT, device_id INTEGER, role TEXT,
+        step TEXT, ok INTEGER, applied_at TEXT,
+        UNIQUE(device_id, step))""")
     for _col, _typ in (("installed_pkgs", "TEXT"), ("obsolete_pkgs", "TEXT"), ("meshd", "TEXT"), ("upgradable_pkgs", "TEXT")):
         try:
             execute(f"ALTER TABLE device_status ADD COLUMN {_col} {_typ}")

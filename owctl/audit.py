@@ -130,6 +130,23 @@ def audit_status(st):
         except Exception:
             pass  # parser failed, skip silently
 
+    # guest network isolation: guest_ wifi-iface bridged into LAN
+    # (same SSH-gathered `uci show wireless` snapshot as the roam rule;
+    # values may be quoted — anchor on the value, not on a quote-free literal)
+    if uci_wireless:
+        guest_on_lan = False
+        for line in uci_wireless.splitlines():
+            line = line.strip()
+            m = re.match(r"wireless\.(guest_[A-Za-z0-9_-]+)\.network=['\"]?([^'\"\s]+)", line)
+            if m and m.group(2) == "lan":
+                guest_on_lan = True
+                break
+        if guest_on_lan:
+            add("guest_not_isolated", "HIGH",
+                "Guest WiFi interface is bridged into LAN (no VLAN isolation)",
+                "Guest traffic has full LAN access; create a VLAN and assign guest WiFi to it",
+                "Configure guest network with a dedicated VLAN and firewall zone")
+
     if st.get("device_date"):
         try:
             dev_t = datetime.strptime(st["device_date"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
