@@ -324,7 +324,6 @@ def sensors_logs_get(device_id: str = Query(None), search: str = Query(None), li
     """
     # If device_id is given, live-read via owctl.read_logs
     if device_id is not None:
-        # Find the device
         rows = owctl.q("SELECT * FROM devices WHERE id=?", (device_id,))
         if not rows:
             return {"device_logs": [], "device_id": device_id}
@@ -382,6 +381,10 @@ async def sensors_logs_collect(request: Request):
             entry = owctl.read_logs(dev, search, limit)
             entries = entry.get("entries", [])
             dev_id = dev.get("id")
+
+            # Cap at 500 rows per device (keep newest)
+            if len(entries) > 500:
+                entries = entries[-500:]
 
             for entry in entries:
                 msg = entry.get("msg", "")
