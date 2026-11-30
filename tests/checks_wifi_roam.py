@@ -330,7 +330,10 @@ def mock_exec_capture(client, cmd, timeout=10):
         return (SAMPLE_UCI, "", 0)
     return ("", "", 0)
 
+captured_ssh_scripts = []
+
 def mock_run_ssh(dev, cmd, action, detail, ok_msg):
+    captured_ssh_scripts.append(cmd)
     return {"ok": True}
 
 def mock_wifi_radios(dev):
@@ -378,6 +381,17 @@ resp = client.post("/api/wifi/roam", json={"ssid": "Home5G", "enable": True, "mo
 check("POST /api/wifi/roam with ssid filter returns 200", resp.status_code == 200)
 data = resp.json()
 check("POST /api/wifi/roam with ssid ok_count=2", data.get("ok_count") == 2)
+
+# Regression: multi-command blocks must be newline-delimited (a "".join of uci
+# lines runs as ONE garbage line on the device — silent no-op apply).
+joined_ok = any("ieee80211r=1\nuci set " in s for s in captured_ssh_scripts)
+check("roam apply scripts are newline-delimited", joined_ok)
+# Regression: repeated applies must not grow the tables (single spec row,
+# unique device/section upsert).
+check("network_roam stays 1 row after re-apply",
+      len(owctl.q("SELECT * FROM network_roam")) == 1)
+check("roam_devices stays 6 rows after re-apply",
+      len(owctl.q("SELECT * FROM roam_devices")) == 6)
 
 
 # Test POST /api/wifi/roam/delete

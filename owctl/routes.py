@@ -1723,7 +1723,7 @@ async def wifi_clone(request: Request, did: int):
                         if body.get("roam"):
                             for _ssid, _radio, _slug, _cmd in safe:
                                 roam_cmds = owctl.wifi_roam.build_roam_cmds(_slug)
-                                roam_script = "".join(roam_cmds)
+                                roam_script = "\n".join(roam_cmds) + "\n"
                                 try:
                                     owctl._run_ssh(t, roam_script, "wifi_roam_apply_clone",
                                                    f"section={_slug} cloned_roam=True", "wifi roam apply on clone")

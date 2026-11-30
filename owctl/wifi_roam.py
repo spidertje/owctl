@@ -288,7 +288,7 @@ async def wifi_roam_apply(request: Request):
 
     # Insert/Update the active roam config (network_roam table)
     roam_id = owctl.execute(
-        "INSERT INTO network_roam(ssid, enable, mobility_domain, applied_at) VALUES(?,?,?,?) "
+        "INSERT INTO network_roam(id, ssid, enable, mobility_domain, applied_at) VALUES(1,?,?,?,?) "
         "ON CONFLICT(id) DO UPDATE SET ssid=excluded.ssid, enable=excluded.enable, "
         "mobility_domain=excluded.mobility_domain, applied_at=excluded.applied_at",
         (ssid or "", 1 if enable else 0, mobility_domain, owctl.now())
@@ -325,14 +325,15 @@ async def wifi_roam_apply(request: Request):
                     continue
 
                 cmds = build_roam_cmds(section, enable=enable, mobility_domain=mobility_domain)
-                script = "".join(cmds)
+                script = "\n".join(cmds) + "\n"
 
                 try:
                     owctl._run_ssh(dev, script, "wifi_roam_apply",
                                    f"section={section} enable={enable}", "wifi roam apply")
                     applied_ifaces.append(section)
                     owctl.execute(
-                        "INSERT INTO roam_devices(device_id, section, applied_at) VALUES(?,?,?)",
+                        "INSERT INTO roam_devices(device_id, section, applied_at) VALUES(?,?,?) "
+                        "ON CONFLICT(device_id, section) DO UPDATE SET applied_at=excluded.applied_at",
                         (dev["id"], section, owctl.now())
                     )
                 except Exception as e:
