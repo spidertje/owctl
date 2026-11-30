@@ -12,6 +12,8 @@ from starlette.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+import owctl.wifi_roam # Import the new submodule
+
 @owctl.app.get("/api/health")
 def api_health():
     """Liveness probe for supervisors (launchd/systemd/curl) and the dashboard.
@@ -503,7 +505,8 @@ _DEVICE_SCOPED_TABLES = (
     "config_hashes", "findings", "active_findings", "log_entries", "backups",
     "config_history", "traffic_samples", "device_heartbeats", "offline_events",
     "owctl_actions", "dhcp", "dns", "dyndns", "qos", "fw_rules",
-    "device_status", "pending_applies", "vlans_devices", "routes_devices")
+    "device_status", "pending_applies", "vlans_devices", "routes_devices",
+    "roam_devices")
 
 
 @owctl.app.delete("/api/devices/{did}")
@@ -1715,6 +1718,19 @@ async def wifi_clone(request: Request, did: int):
                             for ssid, radio, slug, _cmd in safe:
                                 applied.append(f"{ssid} → {radio}")
                             owctl.set_pending(t, "wireless", apply)
+
+                        # If roam is requested, apply roaming commands
+                        if body.get("roam"):
+                            for _ssid, _radio, _slug, _cmd in safe:
+                                roam_cmds = owctl.wifi_roam.build_roam_cmds(_slug)
+                                roam_script = "\n".join(roam_cmds) + "\n"
+                                try:
+                                    owctl._run_ssh(t, roam_script, "wifi_roam_apply_clone",
+                                                   f"section={_slug} cloned_roam=True", "wifi roam apply on clone")
+                                except Exception as roam_e:
+                                    # Log but don't fail the clone operation
+                                    print(f"WARNING: Failed to apply roaming config on cloned interface {_slug} on {t['name']}: {roam_e}")
+
             finally:
                 cc.close()
             results.append({"target_id": tid, "name": t["name"], "ok": True,
@@ -1723,8 +1739,12 @@ async def wifi_clone(request: Request, did: int):
                        ok=True)
         except Exception as e:
             results.append({"target_id": tid, "name": t["name"], "ok": False, "detail": str(e)})
+    roam_requested = body.get("roam")
     owctl.log_action(src, 'wifi_clone', f'targets={len(targets)}', ok=True)
-    return {"source": src["name"], "results": results}
+    result = {"source": src["name"], "results": results}
+    if roam_requested:
+        result["roam"] = True
+    return result
 
 
 @owctl.app.post("/api/devices/{did}/mesh")

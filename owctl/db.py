@@ -202,6 +202,16 @@ def init_db():
         execute("ALTER TABLE devices ADD COLUMN tags TEXT")
     except sqlite3.OperationalError:
         pass
+    # ---- 802.11k/v/r roaming tables ----
+    execute("""CREATE TABLE IF NOT EXISTS network_roam(
+        id INTEGER PRIMARY KEY, ssid TEXT, enable INTEGER, mobility_domain TEXT, applied_at TEXT)""")
+    execute("""CREATE TABLE IF NOT EXISTS roam_devices(
+        id INTEGER PRIMARY KEY AUTOINCREMENT, device_id INTEGER, section TEXT, applied_at TEXT,
+        UNIQUE(device_id, section),
+        FOREIGN KEY (device_id) REFERENCES devices(id) ON DELETE CASCADE)""")
+    # Backfill the uniqueness guarantee for DBs created before the UNIQUE clause.
+    execute("CREATE UNIQUE INDEX IF NOT EXISTS roam_devices_dev_sec "
+            "ON roam_devices(device_id, section)")
     # Role normalization: roles are the lowercase enum router/ap/switch/other.
     # Idempotent migration for any rows added before this code shipped.
     try:

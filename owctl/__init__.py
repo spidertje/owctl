@@ -618,6 +618,10 @@ _wifimod = _owctl_il.import_module('owctl.wifi')
 _parse_wifi_ifaces = _wifimod._parse_wifi_ifaces
 _wifi_radios = _wifimod._wifi_radios
 _parse_wifi_radios = _wifimod._parse_wifi_radios
+_owctl_sys.modules.pop('owctl.wifi_roam', None)
+_wifiroammod = _owctl_il.import_module('owctl.wifi_roam')
+# Re-export key functions for the package namespace
+# (parse_roam_config, build_roam_cmds, read_roam_config, parse_station_dump, read_station_map)
 _owctl_sys.modules.pop('owctl.maintenance', None)
 _maintenancemod = _owctl_il.import_module('owctl.maintenance')
 _prune_backup_copies = _maintenancemod._prune_backup_copies
