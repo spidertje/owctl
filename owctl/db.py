@@ -175,6 +175,27 @@ def init_db():
     execute("""CREATE TABLE IF NOT EXISTS routes_devices(
         route_id INTEGER, device_id INTEGER, state TEXT,
         PRIMARY KEY(route_id, device_id))""")
+    # ---- WireGuard fabric (one VPN for the whole network) ----
+    # wg_interfaces: one row per device per WireGuard interface section
+    execute("""CREATE TABLE IF NOT EXISTS wg_interfaces(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        device_id INTEGER NOT NULL,
+        section TEXT NOT NULL,
+        listen_port INTEGER,
+        address TEXT,
+        applied_at TEXT,
+        UNIQUE(device_id, section))""")
+    # wg_peers: one row per device per WireGuard peer section
+    execute("""CREATE TABLE IF NOT EXISTS wg_peers(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        device_id INTEGER NOT NULL,
+        iface_section TEXT NOT NULL,
+        section TEXT NOT NULL,
+        public_key TEXT NOT NULL,
+        allowed_ips TEXT NOT NULL,
+        endpoint TEXT,
+        applied_at TEXT,
+        UNIQUE(device_id, section))""")
     for _col, _typ in (("installed_pkgs", "TEXT"), ("obsolete_pkgs", "TEXT"), ("meshd", "TEXT"), ("upgradable_pkgs", "TEXT")):
         try:
             execute(f"ALTER TABLE device_status ADD COLUMN {_col} {_typ}")

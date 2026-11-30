@@ -53,6 +53,9 @@ _ADMIN_ONLY_PATHS = {
     "/api/dyndns", "/api/dyndns/{eid}", "/api/dyndns/{eid}/force",
     "/api/firewall/{did}/rule/{name}", "/api/firewall/{did}/forward/{name}",
     "/api/users", "/api/users/{uid}",
+    # WireGuard fabric
+    "/api/wireguard/interface", "/api/wireguard/peer",
+    "/api/wireguard/link", "/api/wireguard/delete",
 }
 
 

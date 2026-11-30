@@ -506,7 +506,7 @@ _DEVICE_SCOPED_TABLES = (
     "config_history", "traffic_samples", "device_heartbeats", "offline_events",
     "owctl_actions", "dhcp", "dns", "dyndns", "qos", "fw_rules",
     "device_status", "pending_applies", "vlans_devices", "routes_devices",
-    "roam_devices")
+    "roam_devices", "wg_interfaces", "wg_peers")
 
 
 @owctl.app.delete("/api/devices/{did}")
@@ -680,7 +680,274 @@ async def delete_vlan(request: Request):
     return {"results": results}
 
 
-@owctl.app.get("/api/devices/{did}/routing")
+# ──────────────────────────────────────────────────────────────────────
+# WireGuard fabric endpoints
+# ──────────────────────────────────────────────────────────────────────
+
+@owctl.app.get("/api/wireguard")
+async def wireguard_list():
+    """Get WireGuard config for all devices. Returns per-device view or error entry.
+    LuCI-only devices get 'requires SSH' error.
+    """
+    devices = owctl.q("SELECT * FROM devices ORDER BY id")
+    out = []
+    for dev in devices:
+        if dev["access"] != "ssh":
+            out.append({"device": dev["name"], "host": dev["host"],
+                        "interfaces": [], "error": "requires SSH"})
+            continue
+        try:
+            wg = owctl.read_wireguard(dev)
+            wg["device"] = dev["name"]
+            wg["host"] = dev["host"]
+            out.append(wg)
+        except Exception as e:
+            out.append({"device": dev["name"], "host": dev["host"],
+                        "interfaces": [], "error": str(e)})
+    return {"devices": out}
+
+
+@owctl.app.post("/api/wireguard/interface")
+async def wireguard_interface_upsert(request: Request):
+    """Create or update a WireGuard interface on a device.
+    Body: {device_id, section, address?, port?, private_key?}
+    Persists into wg_interfaces with ON CONFLICT(device_id,section) DO UPDATE
+    using COALESCE so nulls never wipe known values.
+    """
+    d = await request.json()
+    device_id = d.get("device_id")
+    section = (d.get("section") or "").strip()
+    address = d.get("address")
+    port = d.get("port")
+    private_key = d.get("private_key")
+    if not device_id or not section:
+        raise HTTPException(400, "device_id and section required")
+    dev = owctl.q("SELECT * FROM devices WHERE id=?", (device_id,))
+    if not dev:
+        raise HTTPException(404, "device not found")
+    dev = dev[0]
+    # Validate section name (no I/O)
+    owctl._valid_section_name(section)
+    # Validate address if provided
+    if address:
+        owctl._parse_ip_network(address)
+    # Validate port if provided
+    if port is not None:
+        try:
+            port = int(port)
+        except (ValueError, TypeError):
+            raise HTTPException(400, "port must be an integer")
+    # Persist to DB (upsert with COALESCE)
+    owctl.execute(
+        """INSERT INTO wg_interfaces(device_id, section, listen_port, address, applied_at)
+           VALUES(?,?,?,?,?)
+           ON CONFLICT(device_id, section) DO UPDATE SET
+             listen_port=COALESCE(excluded.listen_port, wg_interfaces.listen_port),
+             address=COALESCE(excluded.address, wg_interfaces.address),
+             applied_at=COALESCE(excluded.applied_at, wg_interfaces.applied_at)""",
+        (device_id, section, port, address, owctl.now()))
+    return {"ok": True, "device_id": device_id, "section": section}
+
+
+@owctl.app.post("/api/wireguard/peer")
+async def wireguard_peer_upsert(request: Request):
+    """Create or update a WireGuard peer on a device.
+    Body: {device_id, iface_section, peer_section?, public_key, allowed_ips[], endpoint?, keepalive?}
+    peer_section defaults to iface_section + '_' + slug of first allowed_ip.
+    Persists into wg_peers.
+    """
+    d = await request.json()
+    device_id = d.get("device_id")
+    iface_section = (d.get("iface_section") or "").strip()
+    peer_section = (d.get("peer_section") or "").strip()
+    pubkey = (d.get("public_key") or "").strip()
+    allowed_ips = d.get("allowed_ips") or []
+    endpoint = d.get("endpoint")
+    keepalive = d.get("keepalive")
+    if not device_id or not iface_section or not pubkey or not allowed_ips:
+        raise HTTPException(400, "device_id, iface_section, public_key, allowed_ips required")
+    dev = owctl.q("SELECT * FROM devices WHERE id=?", (device_id,))
+    if not dev:
+        raise HTTPException(404, "device not found")
+    dev = dev[0]
+    # Validate section names
+    owctl._valid_section_name(iface_section)
+    if not peer_section:
+        # Derive from first allowed_ip
+        first_ip = str(allowed_ips[0]).replace("/", "_").replace(".", "_")
+        peer_section = f"{iface_section}_{first_ip}"
+    owctl._valid_section_name(peer_section)
+    # Validate pubkey
+    if not owctl.valid_pubkey(pubkey):
+        raise HTTPException(400, "invalid public key")
+    # Validate allowed_ips
+    for aip in allowed_ips:
+        aip = aip.strip().strip("'\"")
+        if not aip:
+            continue
+        try:
+            ipaddress.ip_network(aip, strict=False)
+        except Exception:
+            raise HTTPException(400, f"invalid allowed_ips entry: {aip!r}")
+    # Persist to DB
+    owctl.execute(
+        """INSERT INTO wg_peers(device_id, iface_section, section, public_key, allowed_ips, endpoint, applied_at)
+           VALUES(?,?,?,?,?,?,?)
+           ON CONFLICT(device_id, section) DO UPDATE SET
+             iface_section=excluded.iface_section,
+             public_key=excluded.public_key,
+             allowed_ips=excluded.allowed_ips,
+             endpoint=excluded.endpoint,
+             applied_at=excluded.applied_at""",
+        (device_id, iface_section, peer_section, pubkey,
+         ",".join(allowed_ips), endpoint, owctl.now()))
+    return {"ok": True, "device_id": device_id, "iface_section": iface_section, "peer_section": peer_section}
+
+
+@owctl.app.post("/api/wireguard/link")
+async def wireguard_link(request: Request):
+    """One-click mutual WireGuard tunnel between two devices.
+    Body: {device_a, device_b, iface?, subnet?}
+    - gen keys on EACH device
+    - pick subnet .1/.2
+    - do_wg_interface on each if absent
+    - do_wg_peer on A for B and vice versa
+    - per-device try/except isolation
+    Response: {ok, results: [...], ips: [ip_a, ip_b]}
+    If wg tools absent on one device, that device reports error, other side still attempts.
+    """
+    d = await request.json()
+    device_a = d.get("device_a")
+    device_b = d.get("device_b")
+    iface = (d.get("iface") or "wg0").strip()
+    subnet = d.get("subnet") or "10.90.0.0/24"
+    if not device_a or not device_b:
+        raise HTTPException(400, "device_a and device_b required")
+    if device_a == device_b:
+        raise HTTPException(400, "device_a and device_b must be different")
+    dev_a = owctl.q("SELECT * FROM devices WHERE id=?", (device_a,))
+    dev_b = owctl.q("SELECT * FROM devices WHERE id=?", (device_b,))
+    if not dev_a or not dev_b:
+        raise HTTPException(404, "one or both devices not found")
+    dev_a, dev_b = dev_a[0], dev_b[0]
+
+    # Parse subnet and assign .1 to A, .2 to B
+    try:
+        net = ipaddress.ip_network(subnet, strict=False)
+    except Exception:
+        raise HTTPException(400, f"invalid subnet: {subnet!r}")
+    # Get the first two host IPs
+    hosts = list(net.hosts())
+    if len(hosts) < 2:
+        raise HTTPException(400, "subnet too small (need at least 2 hosts)")
+    ip_a = f"{hosts[0]}/{net.prefixlen}"
+    ip_b = f"{hosts[1]}/{net.prefixlen}"
+
+    results = []
+    keys_a = keys_b = None
+    errors = {}
+
+    # Generate keys on both devices
+    try:
+        keys_a = owctl.gen_wg_keys(dev_a)
+        if isinstance(keys_a, str):
+            errors["device_a"] = keys_a
+            keys_a = None
+    except Exception as e:
+        errors["device_a"] = f"key gen: {e}"
+        keys_a = None
+
+    try:
+        keys_b = owctl.gen_wg_keys(dev_b)
+        if isinstance(keys_b, str):
+            errors["device_b"] = keys_b
+            keys_b = None
+    except Exception as e:
+        errors["device_b"] = f"key gen: {e}"
+        keys_b = None
+
+    # If key gen failed for a device, record the error in results
+    if "device_a" in errors:
+        results.append({"device": dev_a["name"], "action": "keygen", "ok": False, "error": errors["device_a"]})
+    if "device_b" in errors:
+        results.append({"device": dev_b["name"], "action": "keygen", "ok": False, "error": errors["device_b"]})
+
+    # Apply interface on A
+    if keys_a:
+        try:
+            r = owctl.do_wg_interface(dev_a, iface, address=ip_a, private_key=keys_a[0], apply=True)
+            results.append({"device": dev_a["name"], "action": "interface", "ok": True, **r})
+        except Exception as e:
+            results.append({"device": dev_a["name"], "action": "interface", "ok": False, "error": str(e)})
+
+    # Apply interface on B
+    if keys_b:
+        try:
+            r = owctl.do_wg_interface(dev_b, iface, address=ip_b, private_key=keys_b[0], apply=True)
+            results.append({"device": dev_b["name"], "action": "interface", "ok": True, **r})
+        except Exception as e:
+            results.append({"device": dev_b["name"], "action": "interface", "ok": False, "error": str(e)})
+
+    # Apply peer A -> B (A's config has B as peer)
+    if keys_a and keys_b:
+        try:
+            # On device A, add peer B
+            peer_sec = f"{iface}_peer_b"
+            r = owctl.do_wg_peer(dev_a, iface, peer_sec, keys_b[1], [ip_b],
+                                 endpoint=f"{dev_b['host']}:51820", keepalive=25, apply=True)
+            results.append({"device": dev_a["name"], "action": "peer", "ok": True, **r})
+        except Exception as e:
+            results.append({"device": dev_a["name"], "action": "peer", "ok": False, "error": str(e)})
+
+    # Apply peer B -> A (B's config has A as peer)
+    if keys_a and keys_b:
+        try:
+            # On device B, add peer A
+            peer_sec = f"{iface}_peer_a"
+            r = owctl.do_wg_peer(dev_b, iface, peer_sec, keys_a[1], [ip_a],
+                                 endpoint=f"{dev_a['host']}:51820", keepalive=25, apply=True)
+            results.append({"device": dev_b["name"], "action": "peer", "ok": True, **r})
+        except Exception as e:
+            results.append({"device": dev_b["name"], "action": "peer", "ok": False, "error": str(e)})
+
+    ok_count = sum(1 for r in results if r.get("ok"))
+    return {"ok": ok_count == len(results) and len(results) == 4,
+            "results": results,
+            "ips": [ip_a, ip_b]}
+
+
+@owctl.app.post("/api/wireguard/delete")
+async def wireguard_delete(request: Request):
+    """Delete a WireGuard interface or peer from a device.
+    Body: {device_id, kind: 'interface'|'peer', section}
+    """
+    d = await request.json()
+    device_id = d.get("device_id")
+    kind = (d.get("kind") or "").strip()
+    section = (d.get("section") or "").strip()
+    if not device_id or not kind or not section:
+        raise HTTPException(400, "device_id, kind, section required")
+    dev = owctl.q("SELECT * FROM devices WHERE id=?", (device_id,))
+    if not dev:
+        raise HTTPException(404, "device not found")
+    dev = dev[0]
+    # Validate
+    owctl._valid_section_name(section)
+    if kind not in ("interface", "peer"):
+        raise HTTPException(400, "kind must be 'interface' or 'peer'")
+    # Apply deletion
+    try:
+        r = owctl.do_wg_delete(dev, kind, section, apply=True)
+        results = [{"device": dev["name"], "ok": True, **r}]
+    except Exception as e:
+        results = [{"device": dev["name"], "ok": False, "error": str(e)}]
+    # Remove from DB
+    if kind == "interface":
+        owctl.execute("DELETE FROM wg_interfaces WHERE device_id=? AND section=?", (device_id, section))
+        owctl.execute("DELETE FROM wg_peers WHERE device_id=? AND iface_section=?", (device_id, section))
+    else:
+        owctl.execute("DELETE FROM wg_peers WHERE device_id=? AND section=?", (device_id, section))
+    return {"results": results}
 def read_routing_endpoint(did: int):
     """Live routing state of one device: per-interface gateways + static
     routes, the kernel routing table (ip route), policy rules (ip rule), and any
