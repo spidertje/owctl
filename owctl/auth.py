@@ -63,6 +63,7 @@ _ADMIN_ONLY_PATHS = {
     "/api/wireguard/link", "/api/wireguard/delete",
     # IPv6 apply endpoint
     "/api/ipv6/apply",
+    "/api/client-rules", "/api/client-rules/{rid}", "/api/wifi/isolation",
     # guest network (fleet-wide SSID+VLAN+isolation)
     "/api/guest-network/apply", "/api/guest-network/remove",
     # adoption (zero-touch enroll)

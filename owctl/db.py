@@ -276,6 +276,10 @@ def init_db():
         id INTEGER PRIMARY KEY, profile_id INTEGER, config TEXT, section TEXT, option TEXT, value TEXT,
         UNIQUE(profile_id, config, section, option)
     )""")
+    execute("""CREATE TABLE IF NOT EXISTS client_rules(
+        id INTEGER PRIMARY KEY, mac TEXT UNIQUE,
+        action TEXT CHECK(action IN ('block','allow')), comment TEXT, created_at TEXT
+    )""")
 
 
 def log_action(device, action, detail='', ok=None, error=''):
