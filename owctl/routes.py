@@ -3048,3 +3048,169 @@ async def adoption_enroll(request: Request):
         return {"ok": True, "device": result["device"], "steps": result["steps"]}
     else:
         raise HTTPException(409, f"duplicate host {host}") if "already registered" in (result.get("steps", [{}])[0].get("error", "")) else HTTPException(400, result.get("steps", [{}])[0].get("error", "enroll failed"))
+
+@owctl.app.get("/api/firmware/parity")
+def api_firmware_parity():
+    """Return firmware parity across all devices + latest OpenWrt release."""
+    devices = []
+    for dev in owctl.q("SELECT * FROM devices ORDER BY id"):
+        if dev["access"] != "ssh":
+            devices.append({
+                "device": dev["id"],
+                "name": dev["name"],
+                "release": None,
+                "target": None,
+                "error": "read error",
+            })
+            continue
+        try:
+            fw = owctl.read_firmware(dev)
+            devices.append({
+                "device": dev["id"],
+                "name": dev["name"],
+                "release": fw.get("release"),
+                "target": fw.get("target"),
+                "error": fw.get("error"),
+            })
+        except Exception:
+            devices.append({
+                "device": dev["id"],
+                "name": dev["name"],
+                "release": None,
+                "target": None,
+                "error": "read error",
+            })
+    latest = owctl.fetch_latest_release()
+    return {"devices": devices, "latest": latest}
+
+@owctl.app.post("/api/firmware/check")
+async def api_firmware_check(request: Request):
+    """Check firmware status for selected devices.
+
+    Body: { "device_ids": [id, ...] } or all SSH devices if omitted.
+    Returns per-device isolation: {device, ok, up_to_date, asu}.
+    """
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    device_ids = body.get("device_ids")
+
+    # Determine which devices to check
+    if device_ids:
+        cur = owctl.q(
+            "SELECT * FROM devices WHERE id IN ({})".format(
+                ",".join("?" for _ in device_ids)
+            ),
+            tuple(device_ids),
+        )
+        target_devs = [c for c in cur]
+    else:
+        target_devs = owctl.q("SELECT * FROM devices WHERE access='ssh'")
+
+    # Get latest release once
+    latest = owctl.fetch_latest_release()
+
+    results = []
+    for dev in target_devs:
+        fw = owctl.read_firmware(dev)
+        release = fw.get("release")
+        target = fw.get("target")
+
+        # SSH errors: mark accordingly
+        ok = True
+        up_to_date = True
+        asu_result = {"supported": False, "image": None}
+        if release is None or target is None:
+            ok = False
+            up_to_date = False
+            asu_result = {"supported": False, "image": None}
+        else:
+            up_to_date = (release == latest) if latest else True
+            # attended sysupgrade support check
+            try:
+                asu_result = owctl.asu_support(target, release, [])
+            except Exception:
+                asu_result = {"supported": False, "image": None}
+
+        results.append({
+            "device": dev["id"],
+            "ok": ok,
+            "up_to_date": up_to_date,
+            "asu": asu_result,
+        })
+
+    return {"results": results}
+
+@owctl.app.post("/api/firmware/upgrade")
+async def api_firmware_upgrade(request: Request):
+    """Perform firmware upgrade on selected devices.
+
+    Body: { "device_ids": [id, ...], "apply": true|false, "image_url": "..." }.
+    Returns ok_count/fail_count/results with per-device isolation.
+    """
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    device_ids = body.get("device_ids") or []
+    apply = body.get("apply", True)
+    image_url = body.get("image_url")
+
+    # Validate image_url early (before any SSH calls)
+    if not image_url or not image_url.startswith("https://"):
+        raise HTTPException(400, f"image_url must start with https://, got: {image_url}")
+    import re
+    if not re.fullmatch(r"^https://[A-Za-z0-9./?=_%-]{1,300}$", image_url):
+        raise HTTPException(400, f"image_url does not match pattern: {image_url}")
+    # Must be from the attended sysupgrade service
+    if not image_url.startswith("https://sysupgrade.attended-systemu.de/"):
+        raise HTTPException(400, f"image_url must be from sysupgrade.attended-systemu.de: {image_url}")
+
+    # Determine which devices to upgrade
+    if device_ids:
+        cur = owctl.q(
+            "SELECT * FROM devices WHERE id IN ({})".format(
+                ",".join("?" for _ in device_ids)
+            ),
+            tuple(device_ids),
+        )
+        target_devs = [c for c in cur]
+    else:
+        target_devs = owctl.q("SELECT * FROM devices WHERE access='ssh'")
+
+    results = []
+    ok_count = 0
+    fail_count = 0
+
+    for dev in target_devs:
+        try:
+            out = owctl.do_firmware_upgrade(dev, image_url, apply=apply)
+            results.append({
+                "device": dev["id"],
+                "name": dev["name"],
+                "ok": out.get("ok", False),
+                "error": out.get("error"),
+            })
+            if out.get("ok"):
+                ok_count += 1
+            else:
+                fail_count += 1
+        except HTTPException as e:
+            results.append({
+                "device": dev["id"],
+                "name": dev["name"],
+                "ok": False,
+                "error": e.detail,
+            })
+            fail_count += 1
+        except Exception as e:
+            results.append({
+                "device": dev["id"],
+                "name": dev["name"],
+                "ok": False,
+                "error": str(e),
+            })
+            fail_count += 1
+
+    return {"ok_count": ok_count, "fail_count": fail_count, "results": results}

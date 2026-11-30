@@ -68,6 +68,9 @@ _ADMIN_ONLY_PATHS = {
     "/api/guest-network/apply", "/api/guest-network/remove",
     # adoption (zero-touch enroll)
     "/api/adoption/enroll",
+    # firmware parity + attended-sysupgrade orchestration
+    "/api/firmware/check",
+    "/api/firmware/upgrade",
 }
 
 
