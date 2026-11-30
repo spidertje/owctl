@@ -16,6 +16,7 @@ _ROLES = {"admin", "observer"}
 
 _SESSION_TTL = 86400  # 24h
 
+
 _OBSERVER_OK_POST = {
     "/api/devices/{did}/check", "/api/devices/{did}/test",
     "/api/devices/{did}/heartbeat", "/api/sweep",
@@ -137,11 +138,15 @@ def _ensure_default_admin():
 
 
 def _normalize_path(pattern):
-    """Convert /api/devices/{did} to regex pattern /api/devices/[^/]+$."""
-    # Match /{...} placeholders: /{ followed by word chars, then }
-    parts = re.split(r"(/\{\w+\})", pattern)
-    out = ["/[^/]+" if re.fullmatch(r"/\{\w+\}", p) else re.escape(p)
-         for p in parts]
+    """/api/devices/{did} -> regex for /api/devices/123.
+
+    The {param} placeholders are substituted BEFORE escaping the rest —
+    re.escape('{') emits '\\{' which the substitution below would never see,
+    so escaping-first-then-substituting silently broke every parameterized
+    entry (observer-allowed /api/devices/{did}/check never matched)."""
+    parts = re.split(r"(/\{[^/}]+\})", pattern)
+    out = ["/[^/]+" if re.fullmatch(r"/\{[^/}]+\}", p) else re.escape(p)
+           for p in parts]
     return "".join(out) + "$"
 
 
