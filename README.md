@@ -25,7 +25,8 @@
 Single-file backend (FastAPI) + zero-dependency dashboard. Manages multiple
 OpenWrt boxes over **SSH** (primary) or the **LuCI API** (fallback), with
 config-hygiene threat auditing, package upgrades, config backups, LAN sweep,
-dynamic DNS, mesh WiFi, and configurable alerting.
+dynamic DNS, mesh WiFi, one-network WiFi roaming / WireGuard / guest VLAN, and
+configurable alerting.
 
 | | |
 |---|---|
@@ -202,6 +203,29 @@ accept the current state as the new baseline.
 `POST /api/dyndns/{eid}/force` triggers an immediate update;
 `DELETE /api/dyndns/{eid}` removes.
 
+## One-network features
+
+The newer endpoints treat the whole fleet as a single logical device:
+
+- **WiFi roaming** — `POST /api/wifi/roam` enables 802.11k/v/r fast roaming and
+  BSS transition on every AP interface of every SSH device in one call
+  (`POST /api/wifi/roam/delete` removes the options); `GET /api/wifi/roam` shows
+  the per-AP state and `GET /api/wifi/stations` returns a network-wide client map
+  (which station sits on which radio, with signal). The threat engine flags
+  `wifi_roam_mismatch` when APs disagree about 802.11r.
+- **WireGuard fabric** — `GET /api/wireguard` shows interfaces/peers per device;
+  `POST /api/wireguard/interface|peer|delete` manage them; `POST /api/wireguard/link`
+  builds a mutual router↔AP tunnel in one call — keys are generated on the devices
+  themselves and never stored on the server. Error paths redact key-shaped strings.
+- **Guest network** — `POST /api/guest-network/apply` creates the guest VLAN
+  (switch ports + subnet + DHCP), the guest SSID on every AP, and firewall
+  isolation (guest zone, deny forward) as one idempotent fleet operation;
+  `GET /api/guest-network` shows the spec + per-device realization,
+  `POST /api/guest-network/remove` tears it down. The threat engine flags
+  `guest_not_isolated` when a guest SSID is bridged into LAN.
+- **Station/clone integration** — `POST /api/devices/{did}/wifi-clone` accepts
+  `"roam": true` to apply roaming options to the cloned interfaces on the target.
+
 ## Testing
 
 A self-contained end-to-end harness (`tests/test_e2e.py`) stands up an in-process
@@ -210,7 +234,7 @@ drives the real code paths (gather over both backends, threat audit, push-key,
 backup, large-output exec, error messaging). No real router or network needed:
 
 ```bash
-.venv/bin/python tests/test_e2e.py     # 33 checks; exits non-zero on any failure
+.venv/bin/python tests/test_e2e.py     # 56 checks; exits non-zero on any failure
 ```
 
 ## Notes on the LuCI backend
