@@ -513,6 +513,24 @@ async function renderNet(activeSection){
         <h3>Dynamic DNS <span class="pill">→</span></h3>
         <p class="small muted">Push WAN IP to a provider on change.</p>
       </div>
+      <div class="card" style="cursor:pointer;border-color:${_currentNetSection==='desired'?'var(--pri)':'var(--line)'}" onclick="loadNetSection('desired')">
+        <h3>Desired state</h3><p class="small muted">One profile → per-device diff → apply fleet-wide</p>
+      </div>
+      <div class="card" style="cursor:pointer;border-color:${_currentNetSection==='adoption'?'var(--pri)':'var(--line)'}" onclick="loadNetSection('adoption')">
+        <h3>Adoption</h3><p class="small muted">Zero-touch enroll of newly discovered boxes</p>
+      </div>
+      <div class="card" style="cursor:pointer;border-color:${_currentNetSection==='steering'?'var(--pri)':'var(--line)'}" onclick="loadNetSection('steering')">
+        <h3>Band steering</h3><p class="small muted">usteer on every AP at once</p>
+      </div>
+      <div class="card" style="cursor:pointer;border-color:${_currentNetSection==='ipv6'?'var(--pri)':'var(--line)'}" onclick="loadNetSection('ipv6')">
+        <h3>IPv6</h3><p class="small muted">RA / DHCPv6 / NDP + prefix delegation map</p>
+      </div>
+      <div class="card" style="cursor:pointer;border-color:${_currentNetSection==='dnsec'?'var(--pri)':'var(--line)'}" onclick="loadNetSection('dnsec')">
+        <h3>Secure DNS</h3><p class="small muted">Encrypted DNS upstreams + adblock for all</p>
+      </div>
+      <div class="card" style="cursor:pointer;border-color:${_currentNetSection==='clients'?'var(--pri)':'var(--line)'}" onclick="loadNetSection('clients')">
+        <h3>Client rules</h3><p class="small muted">One-click MAC block/allow + isolation</p>
+      </div>
       <div class="card" style="cursor:pointer;border-color:${_currentNetSection==='consistency'?'var(--pri)':'var(--line)'}" onclick="loadNetSection('consistency')">
         <h3>Consistency <span class="pill">→</span></h3>
         <p class="small muted">Firmware &amp; package drift across devices.</p>
@@ -590,6 +608,18 @@ async function loadNetSection(name){
     await renderGuestNet(box);
   }else if(name==='dyndns'){
     await renderDyndns(box);
+  }else if(name==='desired'){
+    await renderDesired(box);
+  }else if(name==='adoption'){
+    await renderAdoption(box);
+  }else if(name==='steering'){
+    await renderSteering(box);
+  }else if(name==='ipv6'){
+    await renderIpv6(box);
+  }else if(name==='dnsec'){
+    await renderDnsec(box);
+  }else if(name==='clients'){
+    await renderClientRules(box);
   }else if(name==='consistency'){
     await renderConsistency(box);
   }else if(name==='packages'){
@@ -3680,6 +3710,233 @@ async function gnRemove(dropVlan){
    ponytail: one table + a provider <select> populated from /api/dyndns.
    Pure-HTTP providers need no box-side package; cloudflare/ovh install one
    on config and remove it when the last entry for that provider is gone. */
+/* ─────────────── Desired state: one profile → diff → push ─────────────── */
+async function renderDesired(box){
+  box.innerHTML='<p class="muted">Loading…</p>';
+  let profs=[];
+  try{ const d=await api('/desired/profiles'); profs=d.profiles||[]; }
+  catch(e){ box.innerHTML=`<div class="card" style="border-color:var(--bad)">${esc(String(e))}</div>`; return; }
+  const rows=profs.map(p=>`<tr><td>${esc(p.name)}</td><td class="muted">${esc(p.note||'—')}</td><td>${(p.items||[]).length}</td><td style="white-space:nowrap">
+      <button class="act" onclick="desiredDiff(${p.id})">Diff</button>
+      <button class="act" onclick="desiredApply(${p.id})">Apply</button>
+      <button class="act" onclick="desiredDel(${p.id})">Delete</button></td></tr>`).join('');
+  box.innerHTML=`<h3>Desired state</h3>
+  <p class="muted small">Declare config once, see per-device drift, push everywhere at once. Items: one per line, <code>config section option value</code>.</p>
+  <div class="row" style="gap:8px;align-items:start;margin-bottom:12px;flex-wrap:wrap">
+    <div><label>Profile</label><input id="ds-name" placeholder="baseline" style="width:150px"></div>
+    <div><label>Items</label><textarea id="ds-items" rows="4" cols="40" placeholder="dhcp lan ipaddr 192.168.1.1"></textarea></div>
+    <button class="act" onclick="desiredSave()">Save profile</button>
+  </div>
+  <table><tr><th>Profile</th><th>Note</th><th>Items</th><th></th></tr>${rows||'<tr><td colspan=4 class="muted">no profiles yet</td></tr>'}</table>
+  <div id="ds-out"></div>`;
+}
+async function desiredSave(){
+  const name=(document.getElementById('ds-name').value||'').trim();
+  if(!name){toast('profile name required',true);return;}
+  const items=[];
+  for(const ln of (document.getElementById('ds-items').value||'').split('\n')){
+    const t=ln.trim(); if(!t)continue;
+    const parts=t.split(/\s+/); if(parts.length<4){toast('bad item line: '+t,true);return;}
+    items.push({config:parts[0],section:parts[1],option:parts[2],value:parts.slice(3).join(' ')});
+  }
+  try{ await api('/desired/profiles',{method:'POST',body:JSON.stringify({name,items})}); toast('profile saved'); loadNetSection('desired'); }
+  catch(e){toast(e.message,true);}
+}
+async function desiredDiff(pid){
+  const out=document.getElementById('ds-out'); out.innerHTML='<p class="muted">Diffing…</p>';
+  try{
+    const r=await api('/desired/diff',{method:'POST',body:JSON.stringify({profile_id:pid})});
+    out.innerHTML=(r.devices||[]).map(d=>d.error?`<p class="bad small">${esc(d.device||d.device_id||'?')}: ${esc(d.error)}</p>`
+      :(d.diffs||[]).length?`<p class="small"><b>${esc(d.device)}</b> — ${d.diffs.length} drift(s): ${d.diffs.map(x=>esc(x.config+'.'+x.section+'.'+x.option+' = '+(x.current===null?'(unset)':x.current)+' → '+x.desired)).join('<br>')}</p>`
+      :`<p class="small" style="color:var(--ok)"><b>${esc(d.device)}</b> — in sync</p>`).join('');
+  }catch(e){out.innerHTML=`<p class="bad small">${esc(e.message)}</p>`;}
+}
+async function desiredApply(pid){
+  if(!confirm('Apply this profile to every device?'))return;
+  try{ const r=await api('/desired/apply',{method:'POST',body:JSON.stringify({profile_id:pid})});
+       toast(`desired apply: ${r.ok_count} ok, ${r.fail_count} failed`); }
+  catch(e){toast(e.message,true);}
+  desiredDiff(pid);
+}
+async function desiredDel(pid){
+  if(!confirm('Delete profile?'))return;
+  try{ await api('/desired/profiles/'+pid,{method:'DELETE'}); toast('deleted'); loadNetSection('desired'); }
+  catch(e){toast(e.message,true);}
+}
+
+/* ─────────────── Zero-touch adoption ─────────────── */
+async function renderAdoption(box){
+  box.innerHTML='<p class="muted">Loading…</p>';
+  let c;
+  try{ c=await api('/adoption/candidates'); }
+  catch(e){ box.innerHTML=`<div class="card" style="border-color:var(--bad)">${esc(String(e))}</div>`; return; }
+  const cand=(c.candidates||[]).map(h2=>`<tr><td>${esc(h2)}</td><td><button class="act" onclick="adoptFill('${esc(h2)}')">Adopt</button></td></tr>`).join('');
+  box.innerHTML=`<h3>Adoption</h3>
+  <p class="muted small">Boxes found on the network that are not enrolled yet. Enroll pushes the SSH key, runs a first check and takes a config backup.</p>
+  <div class="row" style="gap:8px;align-items:end;margin-bottom:12px;flex-wrap:wrap">
+    <div><label>Host</label><input id="ad-host" style="width:130px"></div>
+    <div><label>Name</label><input id="ad-name" placeholder="auto: openwrt-N" style="width:130px"></div>
+    <div><label>Role</label><select id="ad-role"><option>ap</option><option>router</option><option>switch</option><option>gateway</option></select></div>
+    <div><label>SSH user</label><input id="ad-user" value="root" style="width:80px"></div>
+    <div><label>Password</label><input id="ad-pass" type="password" style="width:110px"></div>
+    <button class="act" onclick="adoptEnroll()">Enroll</button>
+  </div>
+  <table><tr><th>Discovered host</th><th></th></tr>${cand||'<tr><td colspan=2 class="muted">no new boxes (run a sweep first)</td></tr>'}</table>
+  <div id="ad-out"></div>`;
+}
+function adoptFill(h2){ const el=document.getElementById('ad-host'); if(el)el.value=h2; }
+async function adoptEnroll(){
+  const body={host:(document.getElementById('ad-host').value||'').trim(),name:(document.getElementById('ad-name').value||'').trim(),
+    role:document.getElementById('ad-role').value,ssh_user:document.getElementById('ad-user').value||'root',ssh_password:document.getElementById('ad-pass').value};
+  if(!body.host){toast('host required',true);return;}
+  try{
+    const r=await api('/adoption/enroll',{method:'POST',body:JSON.stringify(body)});
+    const out=document.getElementById('ad-out');
+    out.innerHTML='<h4 style="margin-top:12px">Enrollment steps</h4>'+(r.steps||[]).map(s=>`<p class="small">${esc(s.step)}: ${s.ok?'<b style="color:var(--ok)">ok</b>':'<b style="color:var(--bad)">failed</b> '+esc(s.error||'')}</p>`).join('');
+    toast(r.ok?'device enrolled':('enroll failed at '+ (r.steps||[]).filter(s=>!s.ok).map(s=>s.step).join(', ')));
+  }catch(e){toast(e.message,true);}
+}
+
+/* ─────────────── Band steering (usteer) ─────────────── */
+async function renderSteering(box){
+  box.innerHTML='<p class="muted">Loading…</p>';
+  let s;
+  try{ s=await api('/wifi/steering'); }
+  catch(e){ box.innerHTML=`<div class="card" style="border-color:var(--bad)">${esc(String(e))}</div>`; return; }
+  const rows=(s.devices||[]).map(d=>d.error?`<tr><td>${esc(d.device||'?')}</td><td colspan="2" class="muted">${esc(d.error)}</td></tr>`
+    :`<tr><td>${esc(d.device)}</td><td>${d.installed?'<b style="color:var(--ok)">installed</b>':'<span class="muted">not installed</span>'}</td><td>${(d.steering||{}).enabled?'<b style="color:var(--ok)">enabled</b>':'<span class="muted">disabled</span>'}</td></tr>`).join('');
+  box.innerHTML=`<h3>Band steering</h3>
+  <p class="muted small">usteer enabled on every SSH device at once — clients get pulled to the best band radio-wide.</p>
+  <div class="row" style="gap:8px;margin-bottom:12px">
+    <button class="act" onclick="steerApply(true)">Enable on all</button>
+    <button class="act" onclick="steerApply(false)">Disable on all</button>
+  </div>
+  <table><tr><th>Device</th><th>usteer</th><th>Steering</th></tr>${rows||'<tr><td colspan=3 class="muted">none</td></tr>'}</table>`;
+}
+async function steerApply(enable){
+  try{ const r=await api('/wifi/steering',{method:'POST',body:JSON.stringify({enable})});
+       toast(`steering ${enable?'on':'off'}: ${r.ok_count} ok, ${r.fail_count} failed`); }
+  catch(e){toast(e.message,true);}
+  loadNetSection('steering');
+}
+
+/* ─────────────── IPv6 ─────────────── */
+async function renderIpv6(box){
+  box.innerHTML='<p class="muted">Loading…</p>';
+  let v;
+  try{ v=await api('/ipv6'); }
+  catch(e){ box.innerHTML=`<div class="card" style="border-color:var(--bad)">${esc(String(e))}</div>`; return; }
+  const devs=Array.isArray(v.devices)?v.devices:Object.values(v.devices||{});
+  const rows=devs.map(d=>d.error?`<tr><td>${esc(d.device||'?')}</td><td colspan="4" class="muted">${esc(d.error)}</td></tr>`
+    :`<tr><td>${esc(d.device)}</td><td>${(d.lan_sections||[]).map(x=>esc(x.ra||'—')+'/'+esc(x.dhcpv6||'—')+'/'+esc(x.ndp||'—')).join('<br>')||'—'}</td><td>${d.wan6&&d.wan6.wan6_present?'wan6 ('+esc(d.wan6.wan6_proto||'?')+')':'<span class="muted">no wan6</span>'}</td><td>${(d.wan6_status||{}).has_pd?'<b style="color:var(--ok)">prefix delegated</b>':(d.wan6_status&&d.wan6_status.up?'<b style="color:var(--warn)">up, no PD</b>':'<span class="muted">down</span>')}</td></tr>`).join('');
+  box.innerHTML=`<h3>IPv6</h3>
+  <p class="muted small">RA / DHCPv6 / NDP per LAN section across the fleet, plus WAN prefix-delegation health.</p>
+  <div class="row" style="gap:8px;align-items:end;margin-bottom:12px;flex-wrap:wrap">
+    <div><label>RA</label><select id="v6-ra"><option value="">— keep —</option><option>server</option><option>relayed</option><option>disabled</option></select></div>
+    <div><label>DHCPv6</label><select id="v6-dhcpv6"><option value="">— keep —</option><option>server</option><option>relayed</option><option>managed</option><option>disabled</option></select></div>
+    <div><label>NDP</label><select id="v6-ndp"><option value="">— keep —</option><option>server</option><option>relayed</option><option>disabled</option></select></div>
+    <button class="act" onclick="v6Apply()">Apply on all</button>
+  </div>
+  <table><tr><th>Device</th><th>LAN (RA/DHCPv6/NDP)</th><th>WAN6</th><th>Prefix</th></tr>${rows||'<tr><td colspan=4 class="muted">none</td></tr>'}</table>`;
+}
+async function v6Apply(){
+  const body={};
+  for(const k of ['ra','dhcpv6','ndp']){ const el=document.getElementById('v6-'+k); if(el&&el.value)body[k]=el.value; }
+  if(!Object.keys(body).length){toast('pick at least one mode',true);return;}
+  try{ const r=await api('/ipv6/apply',{method:'POST',body:JSON.stringify(body)});
+       toast(`ipv6 applied: ${r.ok_count} ok, ${r.fail_count} failed`); }
+  catch(e){toast(e.message,true);}
+  loadNetSection('ipv6');
+}
+
+/* ─────────────── Secure DNS (DoH + adblock) ─────────────── */
+async function renderDnsec(box){
+  box.innerHTML='<p class="muted">Loading…</p>';
+  let d;
+  try{ d=await api('/dns/secure'); }
+  catch(e){ box.innerHTML=`<div class="card" style="border-color:var(--bad)">${esc(String(e))}</div>`; return; }
+  const rows=(d.devices||[]).map(x=>x.error?`<tr><td>${esc(x.device||'?')}</td><td colspan="2" class="muted">${esc(x.error)}</td></tr>`
+    :`<tr><td>${esc(x.device)}</td><td>${((x.dns||{}).upstreams||[]).map(u=>esc(u.server||'?')).join('<br>')||'<span class="muted">plain DNS</span>'}</td><td>${(x.adblock||{}).enabled?'<b style="color:var(--ok)">adblock on</b>':'<span class="muted">adblock off</span>'}</td></tr>`).join('');
+  box.innerHTML=`<h3>Secure DNS</h3>
+  <p class="muted small">Encrypted DNS (DoH) upstreams and network-wide ad-blocking, pushed to every SSH device at once.</p>
+  <div class="row" style="gap:8px;align-items:end;margin-bottom:12px;flex-wrap:wrap">
+    <div><label>DoH server</label><input id="dns-server" placeholder="dns.nextcloud.com" style="width:160px"></div>
+    <div><label>Bootstrap IPs</label><input id="dns-boot" placeholder="94.140.14.14" style="width:150px"></div>
+    <button class="act" onclick="dohApply()">Enable DoH everywhere</button>
+    <button class="act" onclick="dohOff()">Remove DoH</button>
+    <button class="act" onclick="adblockSet(true)">Adblock on</button>
+    <button class="act" onclick="adblockSet(false)">Adblock off</button>
+  </div>
+  <table><tr><th>Device</th><th>DoH upstreams</th><th>Adblock</th></tr>${rows||'<tr><td colspan=3 class="muted">none</td></tr>'}</table>`;
+}
+async function dohApply(){
+  const server=(document.getElementById('dns-server').value||'').trim();
+  const boot=(document.getElementById('dns-boot').value||'').trim();
+  if(!server||!boot){toast('server + bootstrap IPs required',true);return;}
+  try{ const r=await api('/dns/secure',{method:'POST',body:JSON.stringify({upstreams:[{server,bootstrap_dns:boot}],enable:true})});
+       toast(`DoH: ${r.ok_count} ok, ${r.fail_count} failed`); }
+  catch(e){toast(e.message,true);}
+  loadNetSection('dnsec');
+}
+async function dohOff(){
+  if(!confirm('Remove encrypted DNS on all devices?'))return;
+  try{ const r=await api('/dns/secure',{method:'POST',body:JSON.stringify({upstreams:[],enable:false})});
+       toast(`DoH removed: ${r.ok_count} ok, ${r.fail_count} failed`); }
+  catch(e){toast(e.message,true);}
+  loadNetSection('dnsec');
+}
+async function adblockSet(enable){
+  try{ const r=await api('/dns/adblock',{method:'POST',body:JSON.stringify({enable})});
+       toast(`adblock ${enable?'on':'off'}: ${r.ok_count} ok, ${r.fail_count} failed`); }
+  catch(e){toast(e.message,true);}
+  loadNetSection('dnsec');
+}
+
+/* ─────────────── Client rules (MAC block/allow + isolation) ─────────────── */
+async function renderClientRules(box){
+  box.innerHTML='<p class="muted">Loading…</p>';
+  let c;
+  try{ c=await api('/client-rules'); }
+  catch(e){ box.innerHTML=`<div class="card" style="border-color:var(--bad)">${esc(String(e))}</div>`; return; }
+  const rows=(c.rules||[]).map(r=>`<tr><td>${esc(r.mac)}</td><td>${r.action==='block'?'<b style="color:var(--bad)">block</b>':'<b style="color:var(--ok)">allow</b>'}</td><td class="muted">${esc(r.comment||'')}</td><td><button class="act" onclick="cruleDel(${r.id})">Remove</button></td></tr>`).join('');
+  const devRows=(c.devices||[]).map(d=>`<tr><td>${esc(d.device||'?')}</td><td>${(d.rules||[]).length} fleet rule(s)</td><td>${(d.isolation||[]).filter(i=>String(i.value)==='1').length?'isolated':'<span class="muted">not isolated</span>'}</td></tr>`).join('');
+  box.innerHTML=`<h3>Client rules</h3>
+  <p class="muted small">Block or allow one device MAC across the whole network in one click, or isolate WiFi clients from each other per radio.</p>
+  <div class="row" style="gap:8px;align-items:end;margin-bottom:12px;flex-wrap:wrap">
+    <div><label>MAC</label><input id="cr-mac" placeholder="aa:bb:cc:dd:ee:ff" style="width:150px"></div>
+    <div><label>Action</label><select id="cr-act"><option>block</option><option>allow</option></select></div>
+    <div><label>Comment</label><input id="cr-note" style="width:130px"></div>
+    <button class="act" onclick="cruleAdd()">Apply on all</button>
+  </div>
+  <div class="row" style="gap:8px;margin-bottom:12px">
+    <button class="act" onclick="isoSet(true)">Isolate WiFi clients on</button>
+    <button class="act" onclick="isoSet(false)">Isolation off</button>
+  </div>
+  <table><tr><th>MAC</th><th>Action</th><th>Comment</th><th></th></tr>${rows||'<tr><td colspan=4 class="muted">no rules</td></tr>'}</table>
+  <h3 style="margin-top:16px">Per-device state</h3>
+  <table><tr><th>Device</th><th>Fleet rules active</th><th>WiFi isolation</th></tr>${devRows||'<tr><td colspan=3 class="muted">none</td></tr>'}</table>`;
+}
+async function cruleAdd(){
+  const body={mac:(document.getElementById('cr-mac').value||'').trim(),action:document.getElementById('cr-act').value,comment:(document.getElementById('cr-note').value||'').trim()};
+  if(!body.mac){toast('MAC required',true);return;}
+  try{ const r=await api('/client-rules',{method:'POST',body:JSON.stringify(body)});
+       toast(`${body.action}: ${r.ok_count} ok, ${r.fail_count} failed`); }
+  catch(e){toast(e.message,true);}
+  loadNetSection('clients');
+}
+async function cruleDel(id){
+  if(!confirm('Remove this rule from every device?'))return;
+  try{ const r=await api('/client-rules/'+id,{method:'DELETE'}); toast(`removed: ${r.ok_count} ok, ${r.fail_count} failed`); }
+  catch(e){toast(e.message,true);}
+  loadNetSection('clients');
+}
+async function isoSet(enable){
+  try{ const r=await api('/wifi/isolation',{method:'POST',body:JSON.stringify({enable})});
+       toast(`isolation ${enable?'on':'off'}: ${r.ok_count} ok, ${r.fail_count} failed`); }
+  catch(e){toast(e.message,true);}
+  loadNetSection('clients');
+}
+
 async function renderDyndns(target){
   const el=target||document.getElementById('net-detail');
   el.innerHTML='<p class="muted">Loading…</p>';
