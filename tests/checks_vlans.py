@@ -75,6 +75,66 @@ owctl.execute("INSERT INTO vlans(vlan_id, name, subnet, dhcp, created_at) VALUES
 r = client.get("/api/vlans")
 check("ordered numerically desc", [v["id"] for v in r.json()] == ["10", "2"])
 
+# 6. vlan name validation (Fix A) - bad names should return 400
+owctl.do_vlan = lambda dev, vid, name, subnet, dhcp, devices, rid, apply=True: {
+    "device": dev["name"], "role": "router", "ok": True}
+
+bad_names = [
+    "vlan; echo pwned",
+    "vlan$(touch /tmp/evil)",
+    "vlan`touch /tmp/evil`",
+    "vlan|cat /etc/passwd",
+    "vlan && rm -rf /",
+    "",
+    "-vlan",
+    "vlan name with spaces",
+    "vlan@name",
+    "a" * 33,  # too long (max 32 chars after first)
+]
+for bad_name in bad_names:
+    r = client.post("/api/vlans/apply", json={"vlan_id": 20, "name": bad_name,
+                                              "subnet": "192.168.20.0/24", "dhcp": True,
+                                              "devices": [did], "router_id": did})
+    check(f"vlan apply rejects bad name={bad_name!r}", r.status_code == 400)
+
+# 7. good vlan names should be accepted (200 or 502 for mock SSH, but not 400)
+good_names = ["vlan_10", "guest", "test1", "vlan100", "my_vlan_1", "a", "a" + "b" * 31, "123valid"]
+for good_name in good_names:
+    r = client.post("/api/vlans/apply", json={"vlan_id": 30, "name": good_name,
+                                              "subnet": "192.168.30.0/24", "dhcp": True,
+                                              "devices": [did], "router_id": did})
+    check(f"vlan apply accepts good name={good_name!r}", r.status_code != 400)
+
+# 8. route apply emits vlan_<name> when iface comes from _primary_routed_iface
+# This tests the defensive fallback in _primary_routed_iface
+import owctl.routing as routing
+
+# Mock the database query
+original_q = owctl.q
+def mock_q(query, params):
+    if "vlans_devices" in query:
+        return [{"name": "good_name"}]
+    return []
+owctl.q = mock_q
+
+# Test that valid vlan name returns vlan_<name>
+dev = {"id": 1, "name": "testdev", "access": "ssh"}
+result = routing._primary_routed_iface(dev)
+check("_primary_routed_iface returns vlan_<name> for valid name", result == "vlan_good_name")
+
+# Test that invalid vlan name falls back to 'lan'
+def mock_q_bad(query, params):
+    if "vlans_devices" in query:
+        return [{"name": "bad;name"}]
+    return []
+owctl.q = mock_q_bad
+dev = {"id": 1, "name": "testdev", "access": "ssh"}
+result = routing._primary_routed_iface(dev)
+check("_primary_routed_iface falls back to 'lan' for invalid name", result == "lan")
+
+# Restore
+owctl.q = original_q
+
 print(f"\n=== SUMMARY ===\n{passed}/{passed+failed} checks passed")
 print("ALL VLAN CHECKS PASSED" if failed == 0 else "SOME CHECKS FAILED")
 os.system(f"rm -rf {os.environ['OWCTL_DATA']}")

@@ -65,7 +65,9 @@ def _primary_routed_iface(dev):
         row = owctl.q("SELECT d.name FROM vlans_devices m JOIN devices d ON d.id=m.device_id "
                 "WHERE m.device_id=? AND m.role='router' ORDER BY d.id LIMIT 1", (dev["id"],))
         if row:
-            return f"vlan_{row[0]['name']}"
+            vlan_name = row[0]["name"]
+            if re.match(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$", vlan_name):
+                return f"vlan_{vlan_name}"
     except Exception:
         pass
     return "lan"
@@ -188,6 +190,8 @@ def build_route_cmds(dev, dst, via, metric, iface, apply):
     before adding, then commits network (and restarts when apply=True).
     `via` here is a CONCRETE gateway (resolved by the do_* op).
     """
+    if iface is not None and not re.match(r'^[A-Za-z0-9][A-Za-z0-9_.@-]{0,31}$', iface):
+        raise ValueError('invalid iface')
     if not _valid_cidr(dst):
         raise HTTPException(400, f"invalid destination CIDR {dst!r}")
     if not _valid_ip4(via):
@@ -218,6 +222,8 @@ def build_policy_route_cmds(dev, table, match_dst, route_dst, via, iface, apply)
     as: ensure a routing table named `table`, add the route there, and an
     `ip rule` from `match_dst` -> that table. `via` must be concrete.
     """
+    if iface is not None and not re.match(r'^[A-Za-z0-9][A-Za-z0-9_.@-]{0,31}$', iface):
+        raise ValueError('invalid iface')
     if not _valid_cidr(match_dst):
         raise HTTPException(400, f"invalid match CIDR {match_dst!r}")
     if not _valid_cidr(route_dst):
