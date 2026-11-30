@@ -251,12 +251,19 @@ def wifi_roam_get():
     results = {}
     for dev in devices:
         if dev.get("access") != "ssh":
-            results[dev["id"]] = {"error": "luci-only device skipped"}
+            results[dev["id"]] = {"device": dev["name"], "error": "luci-only device skipped"}
         else:
             try:
-                results[dev["id"]] = read_roam_config(dev)
+                parsed = read_roam_config(dev)
+                if isinstance(parsed, dict) and parsed.get("error"):
+                    entry = parsed
+                else:
+                    entry = {"ifaces": parsed}
             except Exception as e:
-                results[dev["id"]] = {"error": str(e)}
+                entry = {"error": str(e)}
+            entry.setdefault("device", dev["name"])
+            entry["host"] = dev["host"]
+            results[dev["id"]] = entry
     return {"devices": results}
 
 

@@ -495,6 +495,18 @@ async function renderNet(activeSection){
         <h3>WiFi <span class="pill">→</span></h3>
         <p class="small muted">SSIDs, encryption and configuration clone.</p>
       </div>
+      <div class="card" style="cursor:pointer;border-color:${_currentNetSection==='roam'?'var(--pri)':'var(--line)'}" onclick="loadNetSection('roam')">
+        <h3>WiFi Roaming <span class="pill">→</span></h3>
+        <p class="small muted">802.11k/v/r across all APs + live client map.</p>
+      </div>
+      <div class="card" style="cursor:pointer;border-color:${_currentNetSection==='wireguard'?'var(--pri)':'var(--line)'}" onclick="loadNetSection('wireguard')">
+        <h3>WireGuard <span class="pill">→</span></h3>
+        <p class="small muted">One VPN fabric between your devices.</p>
+      </div>
+      <div class="card" style="cursor:pointer;border-color:${_currentNetSection==='guestnet'?'var(--pri)':'var(--line)'}" onclick="loadNetSection('guestnet')">
+        <h3>Guest Network <span class="pill">→</span></h3>
+        <p class="small muted">SSID + VLAN + isolation applied to the whole fleet.</p>
+      </div>
       <div class="card" style="cursor:pointer;border-color:${_currentNetSection==='dyndns'?'var(--pri)':'var(--line)'}" onclick="loadNetSection('dyndns')">
         <h3>Dynamic DNS <span class="pill">→</span></h3>
         <p class="small muted">Push WAN IP to a provider on change.</p>
@@ -568,6 +580,12 @@ async function loadNetSection(name){
     await renderFirewall(box);
   }else if(name==='wifi'){
     await renderWifi(box);
+  }else if(name==='roam'){
+    await renderRoam(box);
+  }else if(name==='wireguard'){
+    await renderWireguard(box);
+  }else if(name==='guestnet'){
+    await renderGuestNet(box);
   }else if(name==='dyndns'){
     await renderDyndns(box);
   }else if(name==='consistency'){
@@ -3520,6 +3538,134 @@ async function resetUserPass(uid){
   if((pw||'').length<8){toast('Password must be at least 8 characters',true);return;}
   try{await api('/users/'+uid,{method:'PUT',body:JSON.stringify({password:pw})});toast('Password reset');}
   catch(e){toast(e.message,true);}
+}
+
+/* ─────────────── WiFi roaming (802.11k/v/r + station map) ───────────────
+   One radio, one network: apply fast-roaming options to every AP iface on
+   every SSH device in a single call, and see which client sits on which AP. */
+async function renderRoam(box){
+  box.innerHTML='<p class="muted">Loading…</p>';
+  let roam, st;
+  try{
+    roam=await api('/wifi/roam');
+    st=await api('/wifi/stations');
+  }catch(e){ box.innerHTML=`<div class="card" style="border-color:var(--bad)">${esc(String(e))}</div>`; return; }
+  const roamList=Array.isArray(roam.devices)?roam.devices:Object.values(roam.devices||{});
+  const rows=roamList.map(d=>{
+    if(d.error) return `<tr><td>${esc(d.device||d.name||'?')}</td><td colspan="3" class="muted">${esc(d.error)}</td></tr>`;
+    const ifs=d.ifaces||d.ap_ifaces||[];
+    if(!ifs.length) return `<tr><td>${esc(d.device||d.name||'?')}</td><td colspan="3" class="muted">no AP interfaces</td></tr>`;
+    return ifs.map((i,n)=>`<tr><td>${n===0?esc(d.device||d.name||'?'):''}</td><td>${esc(i.section||i.name||'?')}</td><td>${esc(i.ssid||'—')}</td><td>${i.ieee80211r?'<b style="color:var(--ok)">11r on</b>':'<span class="muted">11r off</span>'}${i.ieee80211v?' · v':''}${i.ieee80211k?' · k':''}${i.bss_transition?' · BTM':''}</td></tr>`).join('');
+  }).join('');
+  const clients=(st.clients||[]).map(c=>`<tr><td>${esc(c.mac)}</td><td>${esc(c.device||'?')}</td><td>${esc(c.iface||'—')}</td><td>${c.signal!=null?esc(String(c.signal))+' dBm':'—'}</td><td>${esc(c.mode||'—')}</td></tr>`).join('');
+  box.innerHTML=`<h3>WiFi roaming</h3>
+  <p class="muted small">802.11k/v/r steering applied to <b>every AP on every SSH device</b> at once, plus a live client map for the whole network.</p>
+  <div class="row" style="gap:8px;margin-bottom:12px">
+    <button class="act" onclick="roamApply(true)">Enable 11k/v/r on all APs</button>
+    <button class="act" onclick="roamApply(false)">Disable on all APs</button>
+    <button class="act" onclick="roamRemove()">Remove roam options</button>
+  </div>
+  <table><tr><th>Device</th><th>Section</th><th>SSID</th><th>Roaming</th></tr>${rows||'<tr><td colspan=4 class="muted">none</td></tr>'}</table>
+  <h3 style="margin-top:16px">Clients across the network</h3>
+  <table><tr><th>MAC</th><th>On device</th><th>Radio iface</th><th>Signal</th><th>Mode</th></tr>${clients||'<tr><td colspan=5 class="muted">no clients seen (SSH devices only)</td></tr>'}</table>`;
+}
+async function roamApply(enable){
+  try{
+    const r=await api('/wifi/roam',{method:'POST',body:JSON.stringify({enable})});
+    toast(`roam ${enable?'enabled':'disabled'}: ${r.ok_count} ok, ${r.fail_count} failed`);
+  }catch(e){toast(e.message,true);}
+  loadNetSection('roam');
+}
+async function roamRemove(){
+  try{ const r=await api('/wifi/roam/delete',{method:'POST',body:JSON.stringify({})});
+       toast(`removed on ${r.ok_count} device(s), ${r.fail_count} failed`); }
+  catch(e){toast(e.message,true);}
+  loadNetSection('roam');
+}
+
+/* ─────────────────────────── WireGuard fabric ───────────────────────────
+   The network as one router: a WG interface on each box, mutual peers,
+   keys generated on the devices themselves (never leave them). */
+async function renderWireguard(box){
+  box.innerHTML='<p class="muted">Loading…</p>';
+  let data, devs=[];
+  try{ data=await api('/wireguard'); devs=await api('/devices'); }
+  catch(e){ box.innerHTML=`<div class="card" style="border-color:var(--bad)">${esc(String(e))}</div>`; return; }
+  const ssh=devs.filter(d=>d.access==='ssh');
+  const rows=(data.devices||[]).map(d=>{
+    if(d.error) return `<tr><td>${esc(d.device)}</td><td colspan="4" class="muted">${esc(d.error)}</td></tr>`;
+    const ifs=d.interfaces||[];
+    if(!ifs.length) return `<tr><td>${esc(d.device)}</td><td colspan="4" class="muted">no WireGuard interfaces</td></tr>`;
+    return ifs.map(i=>`<tr><td>${esc(d.device)}</td><td>${esc(i.section)}</td><td>${esc((i.address||[]).join(', ')||'—')}</td><td>${i.listen_port||'—'}</td><td>${(i.peers||[]).map(p=>esc(p.section)+' ('+esc((p.allowed_ips||[]).join(','))+')').join('<br>')||'<span class="muted">no peers</span>'}</td></tr>`).join('');
+  }).join('');
+  box.innerHTML=`<h3>WireGuard fabric</h3>
+  <p class="muted small">One VPN for the whole network. Keys are generated on each device and never stored on the server.</p>
+  ${ssh.length>=2?`<div class="row" style="gap:8px;align-items:end;margin-bottom:12px;flex-wrap:wrap">
+    <div><label>Tunnel between</label><select id="wg-a">${ssh.map(d=>`<option value="${d.id}">${esc(d.name)}</option>`).join('')}</select></div>
+    <div><label>and</label><select id="wg-b">${ssh.map((d,i)=>`<option value="${d.id}" ${i===1?'selected':''}>${esc(d.name)}</option>`).join('')}</select></div>
+    <div><label>Subnet</label><input id="wg-subnet" value="10.90.0.0/24" style="width:130px"></div>
+    <button class="act" onclick="wgLink()">Create mutual tunnel</button>
+  </div>`:'<p class="muted small">Add two SSH devices to use the one-click tunnel.</p>'}
+  <table><tr><th>Device</th><th>Interface</th><th>Address</th><th>Port</th><th>Peers</th></tr>${rows||'<tr><td colspan=5 class="muted">none</td></tr>'}</table>`;
+}
+async function wgLink(){
+  const a=Number(document.getElementById('wg-a').value), b=Number(document.getElementById('wg-b').value);
+  const subnet=document.getElementById('wg-subnet').value.trim();
+  if(a===b){toast('pick two different devices',true);return;}
+  try{
+    const r=await api('/wireguard/link',{method:'POST',body:JSON.stringify({device_a:a,device_b:b,subnet})});
+    toast(r.ok?`tunnel up (${(r.ips||[]).join(' ↔ ')})`:`partial: see per-device results`);
+  }catch(e){toast(e.message,true);}
+  loadNetSection('wireguard');
+}
+
+/* ─────────────────────────── Guest network ────────────────────────────
+   One logical guest network: VLAN + SSID on every AP + firewall isolation,
+   applied to the whole fleet in one click. */
+async function renderGuestNet(box){
+  box.innerHTML='<p class="muted">Loading…</p>';
+  let g, devs=[];
+  try{ g=await api('/guest-network'); devs=await api('/devices'); }
+  catch(e){ box.innerHTML=`<div class="card" style="border-color:var(--bad)">${esc(String(e))}</div>`; return; }
+  const spec=g.spec;
+  const devRows=(g.devices||[]).map(d=>`<tr><td>${esc(d.device||d.name||'?')}</td><td>${esc(d.step||'—')}</td><td>${d.ok?'<b style="color:var(--ok)">ok</b>':'<b style="color:var(--bad)">fail</b>'}</td><td class="muted">${esc(d.error||'')}</td></tr>`).join('');
+  box.innerHTML=`<h3>Guest network</h3>
+  <p class="muted small">SSID + VLAN + firewall isolation applied to the whole fleet as one operation.</p>
+  <div class="row" style="gap:8px;align-items:end;margin-bottom:12px;flex-wrap:wrap">
+    <div><label>SSID</label><input id="gn-ssid" value="${esc(spec?.ssid||'guest')}" style="width:130px"></div>
+    <div><label>Password</label><input id="gn-pass" type="password" placeholder="${spec?'(unchanged)':'min 8 chars'}" style="width:130px"></div>
+    <div><label>VLAN id</label><input id="gn-vlan" value="${spec?.vlan_id||40}" style="width:70px"></div>
+    <div><label>Subnet</label><input id="gn-subnet" value="${esc(spec?.subnet||'192.168.40.0/24')}" style="width:150px"></div>
+    <div><label>Isolate</label><select id="gn-iso"><option value="1">yes</option><option value="0">no</option></select></div>
+  </div>
+  <div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:12px">${devs.map(d=>`<label class="small"><input type="checkbox" class="gn-dev" value="${d.id}" data-role="${esc(d.role||'other')}"> ${esc(d.name)}</label>`).join('')}</div>
+  <div class="row" style="gap:8px;margin-bottom:12px">
+    <button class="act" onclick="gnApply()">Apply to fleet</button>
+    <button class="act" onclick="gnRemove(false)">Remove (keep VLAN)</button>
+    <button class="act" onclick="gnRemove(true)">Remove + drop VLAN</button>
+  </div>
+  <table><tr><th>Device</th><th>Step</th><th>State</th><th>Error</th></tr>${devRows||'<tr><td colspan=4 class="muted">not configured yet</td></tr>'}</table>`;
+}
+async function gnApply(){
+  const devices=[...document.querySelectorAll('.gn-dev:checked')].map(c=>({id:Number(c.value), role:c.dataset.role}));
+  if(!devices.length){toast('tick at least one device',true);return;}
+  const body={ssid:document.getElementById('gn-ssid').value.trim(),
+    password:document.getElementById('gn-pass').value,
+    vlan_id:Number(document.getElementById('gn-vlan').value),
+    subnet:document.getElementById('gn-subnet').value.trim(),
+    dhcp:true, isolate:document.getElementById('gn-iso').value==='1', devices};
+  try{
+    const r=await api('/guest-network/apply',{method:'POST',body:JSON.stringify(body)});
+    toast(`guest network: ${r.ok} ok, ${r.failed} failed`);
+  }catch(e){toast(e.message,true);}
+  loadNetSection('guestnet');
+}
+async function gnRemove(dropVlan){
+  try{
+    const r=await api('/guest-network/remove',{method:'POST',body:JSON.stringify({drop_vlan:dropVlan})});
+    toast(`removed: ${r.ok} ok, ${r.failed} failed`);
+  }catch(e){toast(e.message,true);}
+  loadNetSection('guestnet');
 }
 
 /* ─────────────────────────── Dynamic DNS ──────────────────────────────

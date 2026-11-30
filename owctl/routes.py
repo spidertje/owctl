@@ -948,6 +948,9 @@ async def wireguard_delete(request: Request):
     else:
         owctl.execute("DELETE FROM wg_peers WHERE device_id=? AND section=?", (device_id, section))
     return {"results": results}
+
+
+@owctl.app.get("/api/devices/{did}/routing")
 def read_routing_endpoint(did: int):
     """Live routing state of one device: per-interface gateways + static
     routes, the kernel routing table (ip route), policy rules (ip rule), and any

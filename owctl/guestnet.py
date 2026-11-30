@@ -148,7 +148,11 @@ def apply_guest_network(spec: dict) -> tuple:
         return 0, 1, [{"scope": "spec", "step": "validate", "ok": False,
                         "error": f"devices not found: {missing}"}]
 
-    plan = build_guest_plan(spec)
+    try:
+        plan = build_guest_plan(spec)
+    except ValueError as e:
+        # Plan-building validation errors are the caller's fault, not a crash.
+        return 0, 1, [{"scope": "spec", "step": "validate", "ok": False, "error": str(e)}]
     results = []
     ok_count = 0
     fail_count = 0
