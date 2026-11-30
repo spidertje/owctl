@@ -68,6 +68,8 @@ _ADMIN_ONLY_PATHS = {
     "/api/guest-network/apply", "/api/guest-network/remove",
     # adoption (zero-touch enroll)
     "/api/adoption/enroll",
+    # sensors (bandwidth store, logs collect)
+    "/api/sensors/bandwidth/store", "/api/sensors/logs/collect",
 }
 
 

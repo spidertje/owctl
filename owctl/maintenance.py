@@ -122,6 +122,8 @@ def _prune_retention():
         # New tables below
         pruned["log_entries"] = keep("log_entries", "OWCTL_LOG_KEEP_DAYS", 30)
         pruned["traffic_samples"] = keep("traffic_samples", "OWCTL_TRAFFIC_KEEP_DAYS", 14)
+        pruned["bandwidth_samples"] = keep("bandwidth_samples", "OWCTL_BANDWIDTH_KEEP_DAYS", 30)
+        pruned["device_logs"] = keep("device_logs", "OWCTL_DEVICE_LOGS_KEEP_DAYS", 30)
         # offline_events has no ts column; age it on went_offline.
         pruned["offline_events"] = keep("offline_events", "OWCTL_OFFLINE_KEEP_DAYS", 90,
                                         ts_col="went_offline")

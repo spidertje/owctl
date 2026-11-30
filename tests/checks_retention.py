@@ -2,9 +2,9 @@
 """checks_retention.py — _prune_retention() coverage regression.
 
 Guards the audit fix that extended pruning from 5 tables to 11
-(log_entries, traffic_samples, offline_events, alert_log, config_hashes,
-backups rows). Two failure modes this pins down:
+(and now 13 with bandwidth_samples + device_logs).
 
+Two failure modes this pins down:
 1. offline_events has NO ts column (it uses went_offline) — the original
    extension used `WHERE ts < ?` for every table and the OperationalError
    aborted the whole prune via the outer try/except.
@@ -13,21 +13,21 @@ backups rows). Two failure modes this pins down:
 Seeds old + fresh rows in every covered table, runs the real
 _prune_retention(), asserts old rows are gone and fresh rows survive.
 """
-import os
-import sys
-import tempfile
 
-_tmp = tempfile.mkdtemp(prefix="owctl-retention-")
-os.environ["OWCTL_DATA"] = os.path.join(_tmp, "data")
+import os, sys, tempfile
+from pathlib import Path
+
+# import owctl with a temp OWCTL_DATA so we never touch the real DB
+tmp = tempfile.mkdtemp()
+os.environ["OWCTL_DATA"] = os.path.join(tmp, "data")
 os.environ.setdefault("OWCTL_ALLOW_OPEN", "1")
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import owctl  # noqa: E402
 
 owctl.init_db()
 
 PASS = FAIL = 0
-
 
 def check(label, ok, detail=""):
     global PASS, FAIL
@@ -61,6 +61,15 @@ owctl.execute("INSERT INTO offline_events(device_id, device_name, went_offline, 
               (None, "x", OLD, OLD, 10))
 owctl.execute("INSERT INTO offline_events(device_id, device_name, went_offline, went_online, offline_seconds) VALUES(?,?,?,?,?)",
               (None, "x", FRESH, FRESH, 5))
+# New tables: bandwidth_samples and device_logs
+owctl.execute("INSERT INTO bandwidth_samples(ts, device_id, key, bytes_total, packets) VALUES(?,?,?,?,?)",
+              (OLD, None, "testkey", 100, 5))
+owctl.execute("INSERT INTO bandwidth_samples(ts, device_id, key, bytes_total, packets) VALUES(?,?,?,?,?)",
+              (FRESH, None, "testkey2", 200, 10))
+owctl.execute("INSERT INTO device_logs(ts, device_id, msg) VALUES(?,?,?)",
+              (OLD, None, "old-log"))
+owctl.execute("INSERT INTO device_logs(ts, device_id, msg) VALUES(?,?,?)",
+              (FRESH, None, "fresh-log"))
 
 
 def count(table, cond="1=1", params=()):
@@ -69,7 +78,7 @@ def count(table, cond="1=1", params=()):
 
 res = owctl._prune_retention()
 check("prune returns ok", isinstance(res, dict) and res.get("ok") is True, str(res))
-check("keep_days covers 11 tables", len(res.get("keep_days", {})) == 11, str(res.get("keep_days")))
+check("keep_days covers 13 tables", len(res.get("keep_days", {})) == 13, str(res.get("keep_days")))
 
 check("log_entries: old pruned, fresh kept",
       count("log_entries", "message='old-log'") == 0 and count("log_entries", "message='fresh-log'") == 1)
@@ -82,6 +91,11 @@ check("backups rows: old pruned, fresh kept (row-only)",
 check("offline_events: old pruned via went_offline, fresh kept",
       count("offline_events", "went_offline=?", (OLD,)) == 0
       and count("offline_events", "went_offline=?", (FRESH,)) == 1)
+# New table checks
+check("bandwidth_samples: old pruned", count("bandwidth_samples", "ts=? AND key='testkey'", (OLD,)) == 0)
+check("bandwidth_samples: fresh kept", count("bandwidth_samples", "ts=? AND key='testkey2'", (FRESH,)) == 1)
+check("device_logs: old pruned", count("device_logs", "msg='old-log'") == 0)
+check("device_logs: fresh kept", count("device_logs", "msg='fresh-log'") == 1)
 
 print(f"\n=== SUMMARY ===\n{PASS}/{PASS + FAIL} checks passed")
 sys.exit(0 if FAIL == 0 else 1)
