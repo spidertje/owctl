@@ -546,6 +546,14 @@ delete_vlan_membership = _operationsmod.delete_vlan_membership
 do_rebaseline = _operationsmod.do_rebaseline
 do_vlan = _operationsmod.do_vlan
 do_vlan_delete = _operationsmod.do_vlan_delete
+_owctl_sys.modules.pop('owctl.firmware', None)
+_firmwaremod = _owctl_il.import_module('owctl.firmware')
+parse_os_release = _firmwaremod.parse_os_release
+_http_json = _firmwaremod._http_json
+fetch_latest_release = _firmwaremod.fetch_latest_release
+asu_support = _firmwaremod.asu_support
+do_firmware_upgrade = _firmwaremod.do_firmware_upgrade
+read_firmware = _firmwaremod.read_firmware
 _owctl_sys.modules.pop('owctl.routing', None)
 _routingmod = _owctl_il.import_module('owctl.routing')
 _IP4 = _routingmod._IP4
