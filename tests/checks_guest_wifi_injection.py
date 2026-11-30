@@ -120,6 +120,65 @@ check("ssid field still set", ".ssid=" in cmd2)
 check("key field still set", ".key=" in cmd2)
 check("section name is slug-safe", "uci set wireless.guest_" in cmd2)
 
+# --- 3. route iface shell injection (Fix A) ---
+# Test that iface validation rejects shell metacharacters at the API boundary
+from starlette.testclient import TestClient
+client = TestClient(owctl.app)
+
+# Create a test device
+did = owctl.execute("INSERT INTO devices(name, host, access, added_at) VALUES(?,?,?,?)",
+                    ("r1", "192.0.2.1", "ssh", owctl.now()))
+
+# Login first
+owctl.execute("INSERT INTO users(username, password_hash, role, enabled, created_at) VALUES(?,?,?,?,?)",
+              ("admin", owctl._hash_password("admin123"), "admin", 1, owctl.now()))
+r = client.post("/api/auth/login", json={"username": "admin", "password": "admin123"})
+assert r.status_code == 200, f"login failed: {r.text}"
+token = r.json().get("session") or r.json().get("access_token") or r.json().get("token")
+headers = {"Authorization": f"Bearer {token}"}
+
+# Test iface injection payloads - should all return 400
+injection_ifaces = [
+    "; echo pwned",
+    "$(touch /tmp/evil)",
+    "`touch /tmp/evil`",
+    "eth0; rm -rf /",
+    "eth0 && echo pwned",
+    "| cat /etc/passwd",
+]
+for iface in injection_ifaces:
+    # Test add route
+    r = client.post(f"/api/devices/{did}/routes", json={
+        "dst": "10.0.0.0/8", "via": "192.168.1.1", "iface": iface, "apply": False
+    }, headers=headers)
+    check(f"route add rejects iface={iface!r}", r.status_code == 400, r.text[:100])
+
+    # Test delete route
+    r = client.post(f"/api/devices/{did}/routes/delete", json={
+        "dst": "10.0.0.0/8", "iface": iface, "apply": False
+    }, headers=headers)
+    check(f"route delete rejects iface={iface!r}", r.status_code == 400, r.text[:100])
+
+    # Test policy route
+    r = client.post(f"/api/devices/{did}/policy-routes", json={
+        "table": "test", "match_dst": "10.0.0.0/8", "route_dst": "10.0.0.0/8",
+        "via": "192.168.1.1", "iface": iface, "apply": False
+    }, headers=headers)
+    check(f"policy route rejects iface={iface!r}", r.status_code == 400, r.text[:100])
+
+# Valid iface names should be accepted (200 or 502 for mock SSH, but not 400 for validation)
+valid_ifaces = ["eth0", "vlan2", "guest1", "wlan0", "br-lan", "vlan_10", "eth1.100"]
+for iface in valid_ifaces:
+    # Mock do_route to avoid SSH execution
+    original_do_route = owctl.do_route
+    owctl.do_route = lambda *a, **k: {"device": "r1", "ok": True, "iface": iface}
+    r = client.post(f"/api/devices/{did}/routes", json={
+        "dst": "10.0.0.0/8", "via": "192.168.1.1", "iface": iface, "apply": False
+    }, headers=headers)
+    owctl.do_route = original_do_route
+    # Should not be 400 (validation error)
+    check(f"route add accepts valid iface={iface!r}", r.status_code != 400, f"got {r.status_code}: {r.text[:100]}")
+
 print(f"\n=== SUMMARY ===\n{passed}/{passed+failed} checks passed")
 print("ALL GUEST-WIFI INJECTION CHECKS PASSED" if failed == 0 else "SOME CHECKS FAILED")
 os.system(f"rm -rf {os.environ['OWCTL_DATA']}")

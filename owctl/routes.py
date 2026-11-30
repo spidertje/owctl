@@ -603,6 +603,8 @@ async def apply_vlan(request: Request):
     d = await request.json()
     vlan_id = d.get("vlan_id")
     name = d.get("name", f"vlan_{vlan_id}")
+    if not re.match(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$", name):
+        raise HTTPException(400, "invalid vlan name")
     subnet = d.get("subnet", "192.168.10.0/24")
     dhcp = d.get("dhcp", True)
     devices = d.get("devices", [])
@@ -991,6 +993,8 @@ async def add_route_endpoint(request: Request, did: int):
     via = (d.get("via") or "").strip()
     metric = d.get("metric")
     iface = d.get("iface") or None
+    if iface is not None and not re.match(r'^[A-Za-z0-9][A-Za-z0-9_.@-]{0,31}$', iface):
+        raise HTTPException(400, 'invalid iface name')
     apply = d.get("apply") is not False
     if not dst or not via:
         raise HTTPException(400, "dst and via are required")
@@ -1008,6 +1012,8 @@ async def delete_route_endpoint(request: Request, did: int):
     d = await request.json()
     dst = (d.get("dst") or "").strip()
     iface = d.get("iface") or None
+    if iface is not None and not re.match(r'^[A-Za-z0-9][A-Za-z0-9_.@-]{0,31}$', iface):
+        raise HTTPException(400, 'invalid iface name')
     apply = d.get("apply") is not False
     if not dst:
         raise HTTPException(400, "dst is required")
@@ -1025,6 +1031,8 @@ async def policy_route_endpoint(request: Request, did: int):
     route_dst = (d.get("route_dst") or "").strip()
     via = (d.get("via") or "").strip()
     iface = d.get("iface") or None
+    if iface is not None and not re.match(r'^[A-Za-z0-9][A-Za-z0-9_.@-]{0,31}$', iface):
+        raise HTTPException(400, 'invalid iface name')
     apply = d.get("apply") is not False
     if not (match_dst and route_dst and via):
         raise HTTPException(400, "match_dst, route_dst and via are required")

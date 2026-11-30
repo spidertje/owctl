@@ -214,7 +214,7 @@ pre{background:#0b111e;border:1px solid var(--line);border-radius:8px;padding:10
   <button class="act" onclick="signOut()" title="Sign out of this session" style="padding:4px 10px;font-size:12px">Sign out</button>
   <span id="pending-apply" style="display:none;align-items:center;gap:6px;margin-left:8px">
     <span class="badge b-MEDIUM" id="pending-badge" title="Show pending changes" style="font-size:11px;padding:2px 8px;cursor:pointer" onclick="pendingPanel()"></span>
-    <button class="act pri" id="pending-apply-btn" onclick="applyAllPending()" style="padding:4px 10px;font-size:12px">Apply pending changes</button>
+    <button class="act pri" id="pending-apply-btn" onclick="applyAllPending(this)" style="padding:4px 10px;font-size:12px">Apply pending changes</button>
   </span>
 </header>
 <main style="display:none">
@@ -232,7 +232,7 @@ pre{background:#0b111e;border:1px solid var(--line);border-radius:8px;padding:10
 <div id="toast"></div>
 <script>
 const $=s=>document.querySelector(s);
-const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const esc=s=>String(s??'').replace(/[&<>"'`]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;','`':'&#96;'}[c]));
 let TOKEN=localStorage.getItem('owctl_session')||'';
 let ROLE=localStorage.getItem('owctl_role')||'';
 async function api(path,opts={}){
@@ -266,7 +266,8 @@ async function refreshPendingBadge(){
     }
   }catch(e){}
 }
-async function applyAllPending(){
+async function applyAllPending(btn){
+  if(btn){btn.disabled=true;btn.textContent='Applying…';}
   try{
     const r=await api('/pending/apply',{method:'POST',body:JSON.stringify({})});
     if(r.failed)toast(`Applied ${r.applied} device(s), ${r.failed} failed`,true);
@@ -274,6 +275,7 @@ async function applyAllPending(){
     else toast('No pending changes to apply');
     refreshPendingBadge(); renderNet&&renderNet();
   }catch(e){toast(String(e),true)}
+  finally{if(btn){btn.disabled=false;btn.textContent='Apply pending changes';}}
 }
 async function pendingPanel(){
   let data={items:[]};
@@ -297,7 +299,7 @@ async function pendingPanel(){
     </div>
     <div>${rows}</div>
     <div class="row" style="justify-content:flex-end;margin-top:12px">
-      <button class="act pri" onclick="applyAllPending();document.querySelector('.pending-panel')?.remove()">Apply all</button>
+      <button class="act pri" onclick="applyAllPending(this);document.querySelector('.pending-panel')?.remove()">Apply all</button>
     </div>
   </div>`;
   document.body.appendChild(modal);
@@ -761,6 +763,7 @@ async function routingAddRoute(apply){
 async function routingDelRoute(){
   const dst=(document.getElementById('rt-dst').value||'').trim();
   if(!dst){toast('enter the destination to delete',true);return;}
+  if(!confirm('Delete this static route from the device?'))return;
   const did=_routingDevId();
   await routingPost(`/devices/${did}/routes/delete`, {dst, apply:true}, 'Route deleted');
 }
@@ -816,6 +819,7 @@ async function routingFleetApply(apply){
 async function routingFleetDelete(){
   const dst=(document.getElementById('rt-f-dst').value||'').trim();
   if(!dst){toast('enter the destination to delete',true);return;}
+  if(!confirm('Delete this static route from ALL SSH devices in the fleet?'))return;
   const devs=(await api('/devices').catch(()=>[])).filter(d=>(d.access||'')==='ssh').map(d=>d.id);
   if(!devs.length){toast('no SSH devices available',true);return;}
   try{
@@ -3533,6 +3537,7 @@ async function submitMyPass(){
   }catch(e){err.textContent=e.message||String(e);go.disabled=false;}
 }
 async function resetUserPass(uid){
+  if(!confirm('Reset this user\'s password?'))return;
   const pw=prompt('New password for this user (min 8 chars):');
   if(pw===null)return;
   if((pw||'').length<8){toast('Password must be at least 8 characters',true);return;}
@@ -3640,15 +3645,16 @@ async function renderGuestNet(box){
   </div>
   <div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:12px">${devs.map(d=>`<label class="small"><input type="checkbox" class="gn-dev" value="${d.id}" data-role="${esc(d.role||'other')}"> ${esc(d.name)}</label>`).join('')}</div>
   <div class="row" style="gap:8px;margin-bottom:12px">
-    <button class="act" onclick="gnApply()">Apply to fleet</button>
+    <button class="act" onclick="gnApply(this)">Apply to fleet</button>
     <button class="act" onclick="gnRemove(false)">Remove (keep VLAN)</button>
     <button class="act" onclick="gnRemove(true)">Remove + drop VLAN</button>
   </div>
   <table><tr><th>Device</th><th>Step</th><th>State</th><th>Error</th></tr>${devRows||'<tr><td colspan=4 class="muted">not configured yet</td></tr>'}</table>`;
 }
-async function gnApply(){
+async function gnApply(btn){
+  if(btn){btn.disabled=true;btn.textContent='Applying…';}
   const devices=[...document.querySelectorAll('.gn-dev:checked')].map(c=>({id:Number(c.value), role:c.dataset.role}));
-  if(!devices.length){toast('tick at least one device',true);return;}
+  if(!devices.length){toast('tick at least one device',true);if(btn){btn.disabled=false;btn.textContent='Apply to fleet';}return;}
   const body={ssid:document.getElementById('gn-ssid').value.trim(),
     password:document.getElementById('gn-pass').value,
     vlan_id:Number(document.getElementById('gn-vlan').value),
@@ -3658,9 +3664,11 @@ async function gnApply(){
     const r=await api('/guest-network/apply',{method:'POST',body:JSON.stringify(body)});
     toast(`guest network: ${r.ok_count} ok, ${r.fail_count} failed`);
   }catch(e){toast(e.message,true);}
+  finally{if(btn){btn.disabled=false;btn.textContent='Apply to fleet';}}
   loadNetSection('guestnet');
 }
 async function gnRemove(dropVlan){
+  if(!confirm(dropVlan ? 'Remove guest network AND delete its VLAN from all devices?' : 'Remove guest network from all devices (keep VLAN)?'))return;
   try{
     const r=await api('/guest-network/remove',{method:'POST',body:JSON.stringify({drop_vlan:dropVlan})});
     toast(`removed: ${r.ok} ok, ${r.failed} failed`);
