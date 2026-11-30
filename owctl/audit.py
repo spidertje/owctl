@@ -109,6 +109,27 @@ def audit_status(st):
                 detail=", ".join(a.get("essid", "?") for a in wpa2_psk_aps),
                 rec="Prefer WPA2/WPA3 (sae) or mixed sae+psk2")
 
+    # ---- 802.11k/v/r roaming uniformity (SSH gather only; no-op when key absent) ----
+    uci_wireless = st.get("uci_wireless") or ""
+    if uci_wireless:
+        try:
+            roam_cfg = owctl.wifi_roam.parse_roam_config(uci_wireless)
+            # Check if any AP ifaces have different ieee80211r values
+            r_values = [r.get("ieee80211r") for r in roam_cfg]
+            if len(set(r_values)) > 1:
+                # Mismatch detected
+                mismatched = [r.get("section", "?") for r in roam_cfg if r.get("ieee80211r") != r_values[0]]
+                if not mismatched:
+                    # If first one is the minority, list the others
+                    first_val = r_values[0]
+                    mismatched = [r.get("section", "?") for r in roam_cfg if r.get("ieee80211r") == first_val]
+                add("wifi_roam_mismatch", "LOW",
+                    "802.11r roaming not uniform across APs",
+                    detail=f"Sections with different 802.11r state: {', '.join(mismatched)}",
+                    rec=mismatched[0] if mismatched else "")
+        except Exception:
+            pass  # parser failed, skip silently
+
     if st.get("device_date"):
         try:
             dev_t = datetime.strptime(st["device_date"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)

@@ -48,6 +48,7 @@ _ADMIN_ONLY_PATHS = {
     # fails if a mutating route is ever added without being categorized.
     "/api/devices/{did}/mesh", "/api/devices/{did}/packages/remove",
     "/api/devices/{did}/switch-ports",
+    "/api/wifi/roam", "/api/wifi/roam/delete",
     "/api/dhcp/reserve", "/api/vlans/delete", "/api/pending/apply",
     "/api/dyndns", "/api/dyndns/{eid}", "/api/dyndns/{eid}/force",
     "/api/firewall/{did}/rule/{name}", "/api/firewall/{did}/forward/{name}",

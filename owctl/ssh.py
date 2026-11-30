@@ -41,6 +41,7 @@ echo '##traffic##'; awk 'NR>2{gsub(/:/,"",$1); printf "%s %s %s\n", $1, $2, $10}
 echo '##thermal##'; cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null
 echo '##syslog##'; logread 2>/dev/null | tail -50
 echo '##vlans##'; uci show network 2>/dev/null | grep -E 'switch|vlan' | awk '{print $0}'
+echo '##uci_wireless##'; uci show wireless 2>/dev/null
 echo '##routing##'; ip route show 2>/dev/null
 echo '##bgp_present##'; opkg list-installed bird 2>/dev/null | head -1
 echo '##end##'
@@ -424,6 +425,9 @@ def _build_status(dev, backend, s):
             st["vlans"].append({"type": "vlan", "id": vlan_id, "raw": line})
         elif line.startswith("config switch"):
             st["vlans"].append({"type": "switch", "raw": line})
+
+    # Store raw uci wireless output for audit/roaming analysis
+    st["uci_wireless"] = s.get("uci_wireless", "")
     return st
 
 
