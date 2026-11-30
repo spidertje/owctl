@@ -1509,6 +1509,138 @@ def dns_read(did: int):
     return {"saved": owctl._saved_dns_rows(dev["id"]), "live": owctl._read_live_dns(dev)}
 
 
+@owctl.app.get("/api/dns/secure")
+def dns_secure_read():
+    """Read DoH + adblock status from all devices.
+
+    Returns ``{"devices": [per-device status dicts] ``where each entry is the
+    result of :func:`owctl.read_dnsec` (or a non-ssh error dict when SSH is
+    not available).  This endpoint is admin-only — it never raises 403; SSH
+    failures are surface as ``{"error": "..."}`` in the per-device result.
+    """
+    # Gather all devices from the DB
+    devices = owctl.q("SELECT * FROM devices")
+    results = []
+    for dev in devices:
+        results.append(owctl.read_dnsec(dev))
+    return {"devices": results}
+
+
+@owctl.app.post("/api/dns/secure")
+async def dns_secure_apply(request: Request):
+    """Configure DoH upstreams across devices.
+
+    Body:
+        {
+            "upstreams": [{"server": str, "bootstrap_dns": str}, ...],  # 1-4 entries
+            "enable": bool,                                              # True = set up, False = teardown
+            "device_ids?": [int, ...]                                   # optional device filter
+        }
+
+    Validation:
+        - All upstreams are validated via :func:`owctl.validate_upstream` FIRST
+          (400 response before any SSH is attempted).
+        - If ``enable`` is ``False`` the upstreams list is ignored and teardown
+          is performed on the selected devices.
+        - If ``device_ids`` is omitted all SSH‑configured devices are fan‑out'd.
+
+    Returns:
+        ``{"ok_count": N, "fail_count": M, "results": [per-device results]}``
+    """
+    d = await request.json()
+    upstreams = d.get("upstreams", [])
+    enable = bool(d.get("enable", True))
+    device_ids = d.get("device_ids", None)
+
+    # ---- Validate all upstreams FIRST (400 before SSH) ----
+    if upstreams and enable:
+        for up in upstreams:
+            server = up.get("server", "")
+            bootstrap_dns = up.get("bootstrap_dns", "")
+            owctl.validate_upstream(server, bootstrap_dns)
+
+    # Determine which devices to act on
+    if device_ids is not None:
+        devs = [owctl.q("SELECT * FROM devices WHERE id=?", (did,))[0] for did in device_ids]
+        # Filter to existing devices
+        devs = [d for d in devs if d is not None]
+    else:
+        devs = owctl.q("SELECT * FROM devices")
+
+    if not enable:
+        # Teardown mode
+        ok_count = 0
+        fail_count = 0
+        results = []
+        for dev in devs:
+            try:
+                r = owctl.do_doh(dev, upstreams=[], apply=True)
+                dev_name = dev.get("name", dev.get("id", "unknown"))
+                results.append({"scope": "device", "device": dev_name, "ok": True, "error": None})
+                ok_count += 1
+            except Exception as e:
+                dev_name = dev.get("name", dev.get("id", "unknown"))
+                results.append({"scope": "device", "device": dev_name, "ok": False, "error": str(e)})
+                fail_count += 1
+        return {"ok_count": ok_count, "fail_count": fail_count, "results": results}
+
+    # Apply mode: set up DoH upstreams
+    ok_count = 0
+    fail_count = 0
+    results = []
+    for dev in devs:
+        try:
+            r = owctl.do_doh(dev, upstreams=upstreams, apply=True)
+            dev_name = dev.get("name", dev.get("id", "unknown"))
+            results.append({"scope": "device", "device": dev_name, "ok": True, "error": None})
+            ok_count += 1
+        except Exception as e:
+            dev_name = dev.get("name", dev.get("id", "unknown"))
+            results.append({"scope": "device", "device": dev_name, "ok": False, "error": str(e)})
+            fail_count += 1
+    return {"ok_count": ok_count, "fail_count": fail_count, "results": results}
+
+
+@owctl.app.post("/api/dns/adblock")
+async def dns_adblock_apply(request: Request):
+    """Toggle adblock across devices.
+
+    Body:
+        {
+            "enable": bool,           # True = enable, False = disable
+            "device_ids?": [int, ...]  # optional device filter
+        }
+
+    Returns:
+        ``{"ok_count": N, "fail_count": M, "results": [per-device results]}``
+    """
+    d = await request.json()
+    enable = bool(d.get("enable", True))
+    device_ids = d.get("device_ids", None)
+
+    # Determine which devices to act on
+    if device_ids is not None:
+        devs = [owctl.q("SELECT * FROM devices WHERE id=?", (did,))[0] for did in device_ids]
+        devs = [d for d in devs if d is not None]
+    else:
+        devs = owctl.q("SELECT * FROM devices")
+
+    ok_count = 0
+    fail_count = 0
+    results = []
+    for dev in devs:
+        try:
+            r = owctl.do_adblock(dev, enable=enable, apply=True)
+            dev_name = dev.get("name", dev.get("id", "unknown"))
+            results.append({"scope": "device", "device": dev_name, "ok": True, "error": None})
+            ok_count += 1
+        except Exception as e:
+            dev_name = dev.get("name", dev.get("id", "unknown"))
+            results.append({"scope": "device", "device": dev_name, "ok": False, "error": str(e)})
+            fail_count += 1
+    return {"ok_count": ok_count, "fail_count": fail_count, "results": results}
+
+
 @owctl.app.get("/api/vlans")
 def list_vlans():
     """Known VLANs (recorded when applied). Shape: [{id,name,subnet,dhcp,

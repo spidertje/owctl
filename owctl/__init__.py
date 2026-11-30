@@ -597,6 +597,15 @@ _owctl_sys.modules.pop('owctl.dns', None)
 _dnsmod = _owctl_il.import_module('owctl.dns')
 _saved_dns_rows = _dnsmod._saved_dns_rows
 _read_live_dns = _dnsmod._read_live_dns
+_owctl_sys.modules.pop('owctl.dnsec', None)
+_dnsecmod = _owctl_il.import_module('owctl.dnsec')
+parse_https_dns_proxy = _dnsecmod.parse_https_dns_proxy
+parse_adblock = _dnsecmod.parse_adblock
+validate_upstream = _dnsecmod.validate_upstream
+build_doh_cmds = _dnsecmod.build_doh_cmds
+read_dnsec = _dnsecmod.read_dnsec
+do_doh = _dnsecmod.do_doh
+do_adblock = _dnsecmod.do_adblock
 _owctl_sys.modules.pop('owctl.qos', None)
 _qosmod = _owctl_il.import_module('owctl.qos')
 _read_live_qos = _qosmod._read_live_qos
