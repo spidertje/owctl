@@ -603,6 +603,7 @@ parse_https_dns_proxy = _dnsecmod.parse_https_dns_proxy
 parse_adblock = _dnsecmod.parse_adblock
 validate_upstream = _dnsecmod.validate_upstream
 build_doh_cmds = _dnsecmod.build_doh_cmds
+build_doh_teardown_cmds = _dnsecmod.build_doh_teardown_cmds
 read_dnsec = _dnsecmod.read_dnsec
 do_doh = _dnsecmod.do_doh
 do_adblock = _dnsecmod.do_adblock

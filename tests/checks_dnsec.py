@@ -38,12 +38,12 @@ def test_parse_https_dns_proxy():
         "    option interface 'wan'\n"
         "    option dest_ip '1.2.3.4'\n"
         "    option dest_port '443'\n"
-        "    option src_dns '8.8.4.4'\n"
+        "    option bootstrap_dns '8.8.4.4'\n"
         "https-dns-proxy.@redirect[1]=redirect\n"
         "    option interface 'wan'\n"
         "    option dest_ip '5.6.7.8'\n"
         "    option dest_port '443'\n"
-        "    option src_dns '1.1.1.1'\n"
+        "    option bootstrap_dns '1.1.1.1'\n"
     )
     r = owctl.parse_https_dns_proxy(text)
     check("parse_https_dns_proxy: installed_config", r["installed_config"] is True)
@@ -65,7 +65,7 @@ def test_parse_https_dns_proxy():
         "    option interface wan\n"
         "    option dest_ip 192.168.1.1\n"
         "    option dest_port 443\n"
-        "    option src_dns 127.0.0.1\n"
+        "    option bootstrap_dns 127.0.0.1\n"
     )
     r3 = owctl.parse_https_dns_proxy(text3)
     check("parse_https_dns_proxy: unquoted server", r3["upstreams"][0]["server"] == "192.168.1.1")
@@ -144,15 +144,16 @@ def test_build_doh_cmds():
     check("build_doh_cmds: first cmds delete existing", cmds[0] == "uci delete https-dns-proxy.@redirect[0]")
     check("build_doh_cmds: second cmds delete existing", cmds[1] == "uci delete https-dns-proxy.@redirect[1]")
     # should add new redirects
-    check("build_doh_cmds: add first redirect", "uci add https-dns-proxy redirect" in cmds[2])
-    check("build_doh_cmds: add second redirect", "uci add https-dns-proxy redirect" in cmds[4])
+    add_idx = [i for i, c in enumerate(cmds) if c == "uci add https-dns-proxy redirect"]
+    check("build_doh_cmds: two redirect adds", len(add_idx) == 2, f"got {cmds}")
+    check("build_doh_cmds: adds after deletes", add_idx and add_idx[0] >= 2, f"got {add_idx}")
     # assignments should be _uci_quote-wrapped
     # find the uci set lines for dest_ip
     dest_ip_lines = [c for c in cmds if "dest_ip=" in c]
     check("build_doh_cmds: dest_ip quoted", len(dest_ip_lines) >= 2 and "'1.2.3.4'" in dest_ip_lines[0])
     check("build_doh_cmds: dest_ip2 quoted", "'5.6.7.8'" in dest_ip_lines[1])
     # dnsmasq server option
-    dnsmasq_line = [c for c in cmds if "127.0.0.1#53" in c]
+    dnsmasq_lines = [c for c in cmds if "127.0.0.1#53" in c]
     check("build_doh_cmds: dnsmasq server option", len(dnsmasq_lines) >= 1)
     # commits at end
     check("build_doh_cmds: uci commit https-dns-proxy last", "uci commit https-dns-proxy" in cmds[-2])
@@ -163,7 +164,8 @@ def test_build_doh_cmds():
     check("build_doh_teardown: delete sections", 
           teardown[0] == "uci delete https-dns-proxy.@redirect[0]" or 
           teardown[0] == "uci delete https-dns-proxy.@redirect[1]")
-    check("build_doh_teardown: dnsmasq delete", "127.0.0.1#53" in teardown[-2] or "127.0.0.1#53" in teardown[1])
+    check("build_doh_teardown: dnsmasq server delete",
+          any(c == "uci delete dhcp.@dnsmasq[0].server" for c in teardown), f"got {teardown}")
     check("build_doh_teardown: dhcp commit last", "uci commit dhcp" in teardown[-1])
 
 
@@ -266,13 +268,22 @@ def test_dns_adblock_post_false():
 
 def test_dns_endpoints_observer_403():
     """Observer sessions get 403 on mutating /api/dns/* paths."""
+    # observer role checks need auth enforcement ON
+    os.environ["OWCTL_ALLOW_OPEN"] = "0"
+    try:
+        _run_observer_checks()
+    finally:
+        os.environ["OWCTL_ALLOW_OPEN"] = "1"
+
+
+def _run_observer_checks():
     # login as observer
     owctl.execute(
         "INSERT INTO users(username,password_hash,role,enabled,created_at) VALUES('obs_test',?,'observer',1,?)",
         (owctl._hash_password("obs-test-123"), owctl.now()),
     )
     login = client.post("/api/auth/login", json={"username": "obs_test", "password": "obs-test-123"}).json()["session"]
-    OH = {"Authorization": "Bearer " + " " + login}
+    OH = {"Authorization": "Bearer " + login}
 
     # POST /api/dns/secure should 403 for observer
     r = client.post("/api/dns/secure", json={"upstreams": [], "enable": True}, headers=OH)
@@ -282,6 +293,13 @@ def test_dns_endpoints_observer_403():
     r2 = client.post("/api/dns/adblock", json={"enable": True}, headers=OH)
     check("observer 403 on POST /api/dns/adblock", r2.status_code == 403)
 
+
+# the gate runs this file with plain python: invoke every test_* explicitly
+for _name in sorted(k for k in list(globals()) if k.startswith("test_")):
+    globals()[_name]()
+if not CHECKS:
+    print("FATAL: no checks ran")
+    sys.exit(1)
 
 print(f"\n=== SUMMARY ===\n{sum(1 for _, ok, _ in CHECKS if ok)}/{len(CHECKS)} checks passed")
 failed = [n for n, ok, _ in CHECKS if not ok]

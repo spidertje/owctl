@@ -36,68 +36,72 @@ def _parse_uci_show_option(line: str):
 def parse_https_dns_proxy(text: str) -> dict:
     """Pure parser over `uci show https-dns-proxy` text.
 
-    Returns:
-        {
-            "installed_config": bool,  # whether any sections exist
-            "upstreams": [{"section": str, "server": str, "bootstrap_dns": str} ...],
-            "autoconf": value_or_None,
-        }
+    Handles both output shapes:
+      pkg.@redirect[0]=redirect                      (section header, then
+      \toption dest_ip 'x'                             indented option lines)
+      pkg.@redirect[0].dest_ip='x'                   (full-path lines)
+
+    Returns {"installed_config": bool,
+             "upstreams": [{"section","server","bootstrap_dns"}, ...],
+             "autoconf": value_or_None}.
     """
     upstreams = []
     autoconf = None
     installed = False
-    section = None  # track current section across iterations
+    cur = None  # current upstream dict while scanning indented-option style
+    PKG = "https-dns-proxy."
+
+    def _unq(v):
+        v = v.strip()
+        if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"":
+            v = v[1:-1]
+        return v
 
     for line in (text or "").splitlines():
-        stripped = line.strip()
-
-        if not stripped:
+        raw = line.strip()
+        if not raw:
             continue
-
-        # Check for section header line: "pkg.section=type" or "pkg.@alias=type"
-        m = re.match(r"^([A-Za-z0-9_.-]+)\.(@?[A-Za-z0-9_.-]+)=(.*)$", stripped)
-        if m:
-            pkg, section, section_type = m.groups()
-            if pkg != "https-dns-proxy":
+        if raw.startswith(PKG):
+            path, sep, val = raw[len(PKG):].partition("=")
+            if not sep:
                 continue
+            path, val = path.strip(), _unq(val)
             installed = True
-            # Track autoconf section type
-            if section_type == "autoconf":
-                # The actual autoconf value will be on subsequent option lines;
-                # we'll capture it below.
-                pass
+            if "." not in path:
+                # section header line
+                if val == "redirect":
+                    cur = {"section": path, "server": None, "bootstrap_dns": None}
+                    upstreams.append(cur)
+                elif val == "autoconf":
+                    cur = None
+                continue
+            sec, _, opt = path.partition(".")  # section aliases contain no dots
+            if opt == "autoconf":
+                autoconf = val
+                continue
+            up = next((u for u in upstreams if u["section"] == sec), None)
+            if up is None:
+                up = {"section": sec, "server": None, "bootstrap_dns": None}
+                upstreams.append(up)
+            cur = up
+            if opt in ("dest_ip", "server"):
+                up["server"] = val
+            elif opt == "bootstrap_dns":
+                up["bootstrap_dns"] = val
             continue
-
-        # Check for option lines
-        stripped2 = line.lstrip()
-        m2 = re.match(r"^option\s+([A-Za-z0-9_.-]+)\s+(.*?)$", stripped2)
-        if not m2:
-            continue
-
-        opt_name = m2.group(1)
-        opt_val = m2.group(2).strip()
-        # Remove surrounding quotes if present
-        if opt_val.startswith("'") and opt_val.endswith("'"):
-            opt_val = opt_val[1:-1]
-
-        if opt_name == "server" or opt_name == "dest_ip":
-            # Map both 'server' and 'dest_ip' to the upstream server field
-            if upstreams:
-                upstreams[-1]["server"] = opt_val
-            else:
-                # First upstream entry - create it
-                upstreams.append({"section": section, "server": opt_val, "bootstrap_dns": ""})
-        elif opt_name == "bootstrap_dns":
-            # associate with last upstream entry
-            if upstreams:
-                upstreams[-1]["bootstrap_dns"] = opt_val
-        elif opt_name == "autoconf":
-            autoconf = opt_val
-
-    # Post‑process: ensure every upstream has a bootstrap_dns entry
-    for up in upstreams:
-        if not up.get("bootstrap_dns"):
-            up["bootstrap_dns"] = None
+        m = re.match(r"^option\s+(\S+)\s+(.*)$", raw)
+        if m:
+            opt, val = m.group(1), _unq(m.group(2))
+            if opt in ("dest_ip", "server"):
+                if cur is None:
+                    cur = {"section": None, "server": None, "bootstrap_dns": None}
+                    upstreams.append(cur)
+                cur["server"] = val
+            elif opt == "bootstrap_dns" and cur is not None:
+                cur["bootstrap_dns"] = val
+            elif opt == "autoconf":
+                autoconf = val
+            installed = True
 
     return {"installed_config": installed, "upstreams": upstreams, "autoconf": autoconf}
 
@@ -202,7 +206,7 @@ def build_doh_cmds(current_sections: list, upstreams: list) -> list:
         cmds.append(f"uci set https-dns-proxy.{sec_name}.interface=wan")
         cmds.append(f"uci set https-dns-proxy.{sec_name}.dest_ip={_uci_quote(up['server'])}")
         cmds.append(f"uci set https-dns-proxy.{sec_name}.dest_port=443")
-        cmds.append(f"uci set https-dns-proxy.{sec_name}.src_dns={_uci_quote(up['bootstrap_dns'])}")
+        cmds.append(f"uci set https-dns-proxy.{sec_name}.bootstrap_dns={_uci_quote(up['bootstrap_dns'])}")
     # Set dnsmasq to forward through 127.0.0.1#53
     cmds.append(f"uci set dhcp.@dnsmasq[0].server={_uci_quote('127.0.0.1#53')}")
     # Commit both packages
@@ -222,7 +226,7 @@ def build_doh_teardown_cmds(current_sections: list) -> list:
     for sec in current_sections:
         cmds.append(f"uci delete https-dns-proxy.{sec}")
     # Delete dnsmasq server option
-    cmds.append(f"uci delete dhcp.@dnsmasq[0].server={_uci_quote('127.0.0.1#53')}")
+    cmds.append("uci delete dhcp.@dnsmasq[0].server")
     # Commit both packages
     cmds.append("uci commit https-dns-proxy")
     cmds.append("uci commit dhcp")
