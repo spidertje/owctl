@@ -691,6 +691,15 @@ build_isolation_cmds = _clientrulesmod.build_isolation_cmds
 read_client_rules = _clientrulesmod.read_client_rules
 apply_block = _clientrulesmod.apply_block
 apply_isolation = _clientrulesmod.apply_isolation
+_cronmanmod = _owctl_il.import_module('owctl.cronman')
+do_cron_add = _cronmanmod.do_cron_add
+do_cron_remove = _cronmanmod.do_cron_remove
+read_crontab = _cronmanmod.read_crontab
+parse_crontab = _cronmanmod.parse_crontab
+validate_cron_line = _cronmanmod.validate_cron_line
+build_add_cmds = _cronmanmod.build_add_cmds
+build_remove_cmds = _cronmanmod.build_remove_cmds
+TAG_RE = _cronmanmod.TAG_RE
 _owctl_sys.modules.pop('owctl.maintenance', None)
 _maintenancemod = _owctl_il.import_module('owctl.maintenance')
 _prune_backup_copies = _maintenancemod._prune_backup_copies

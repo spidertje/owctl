@@ -71,6 +71,9 @@ _ADMIN_ONLY_PATHS = {
     # firmware parity + attended-sysupgrade orchestration
     "/api/firmware/check",
     "/api/firmware/upgrade",
+    # crontab fleet management
+    "/api/crontab",
+    "/api/crontab/remove",
 }
 
 
