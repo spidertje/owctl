@@ -531,6 +531,15 @@ async function renderNet(activeSection){
       <div class="card" style="cursor:pointer;border-color:${_currentNetSection==='clients'?'var(--pri)':'var(--line)'}" onclick="loadNetSection('clients')">
         <h3>Client rules</h3><p class="small muted">One-click MAC block/allow + isolation</p>
       </div>
+      <div class="card" style="cursor:pointer;border-color:${_currentNetSection==='firmware'?'var(--pri)':'var(--line)'}" onclick="loadNetSection('firmware')">
+        <h3>Firmware</h3><p class="small muted">Version parity + attended sysupgrade for all</p>
+      </div>
+      <div class="card" style="cursor:pointer;border-color:${_currentNetSection==='cron'?'var(--pri)':'var(--line)'}" onclick="loadNetSection('cron')">
+        <h3>Crontab</h3><p class="small muted">Same scheduled job on every box, one place</p>
+      </div>
+      <div class="card" style="cursor:pointer;border-color:${_currentNetSection==='sensors'?'var(--pri)':'var(--line)'}" onclick="loadNetSection('sensors')">
+        <h3>Sensors</h3><p class="small muted">Per-client bandwidth, logs, device temperature</p>
+      </div>
       <div class="card" style="cursor:pointer;border-color:${_currentNetSection==='consistency'?'var(--pri)':'var(--line)'}" onclick="loadNetSection('consistency')">
         <h3>Consistency <span class="pill">→</span></h3>
         <p class="small muted">Firmware &amp; package drift across devices.</p>
@@ -620,6 +629,12 @@ async function loadNetSection(name){
     await renderDnsec(box);
   }else if(name==='clients'){
     await renderClientRules(box);
+  }else if(name==='firmware'){
+    await renderFirmware(box);
+  }else if(name==='cron'){
+    await renderCron(box);
+  }else if(name==='sensors'){
+    await renderSensors(box);
   }else if(name==='consistency'){
     await renderConsistency(box);
   }else if(name==='packages'){
@@ -3935,6 +3950,106 @@ async function isoSet(enable){
        toast(`isolation ${enable?'on':'off'}: ${r.ok_count} ok, ${r.fail_count} failed`); }
   catch(e){toast(e.message,true);}
   loadNetSection('clients');
+}
+
+/* ─────────────── Firmware parity + attended sysupgrade ─────────────── */
+async function renderFirmware(box){
+  box.innerHTML='<p class="muted">Loading…</p>';
+  let f;
+  try{ f=await api('/firmware/parity'); }
+  catch(e){ box.innerHTML=`<div class="card" style="border-color:var(--bad)">${esc(String(e))}</div>`; return; }
+  const latest=f.latest||'?';
+  const rows=(f.devices||[]).map(d=>d.error?`<tr><td>${esc(d.name||d.device)}</td><td colspan="2" class="muted">${esc(d.error)}</td></tr>`
+    :`<tr><td>${esc(d.name||d.device)}</td><td>${esc(d.release||'?')}</td><td>${esc(d.target||'?')}</td></tr>`).join('');
+  box.innerHTML=`<h3>Firmware</h3>
+  <p class="muted small">Every box's OpenWrt version at a glance. Latest upstream release: <b>${esc(latest)}</b>.</p>
+  <div class="row" style="gap:8px;margin-bottom:12px;flex-wrap:wrap">
+    <button class="act" onclick="fwCheck()">Check updates on all</button>
+  </div>
+  <table><tr><th>Device</th><th>Release</th><th>Target</th></tr>${rows||'<tr><td colspan=3 class="muted">none</td></tr>'}</table>
+  <div id="fw-out"></div>`;
+}
+async function fwCheck(){
+  const out=document.getElementById('fw-out'); out.innerHTML='<p class="muted">Checking (queries the ASU service per device)…</p>';
+  try{
+    const r=await api('/firmware/check',{method:'POST',body:JSON.stringify({})});
+    out.innerHTML='<h4 style="margin-top:12px">Upgrade check</h4>'+(r.results||r||[]).map(d=>`<p class="small"><b>${esc(d.device)}</b>: ${d.up_to_date?'<span style="color:var(--ok)">up to date</span>':'<span style="color:var(--warn)">update available</span>'} — ${d.asu&&d.asu.supported&&d.asu.image?'ASU image ready: <a href="'+esc(d.asu.image)+'" target="_blank">download</a>':'ASU not supported'}</p>`).join('');
+  }catch(e){out.innerHTML=`<p class="bad small">${esc(e.message)}</p>`;}
+}
+
+/* ─────────────── Fleet crontab ─────────────── */
+async function renderCron(box){
+  box.innerHTML='<p class="muted">Loading…</p>';
+  let c;
+  try{ c=await api('/crontab'); }
+  catch(e){ box.innerHTML=`<div class="card" style="border-color:var(--bad)">${esc(String(e))}</div>`; return; }
+  const jobs=(c.jobs||[]).map(j=>`<tr><td>${esc(j.tag)}</td><td><code>${esc(j.line)}</code></td><td class="muted">${esc(j.note||'')}</td><td><button class="act" onclick="cronDel('${esc(j.tag)}')">Remove from all</button></td></tr>`).join('');
+  const devs=(c.devices||[]).map(d=>d.error?`<tr><td>${esc(d.device||'?')}</td><td class="muted">${esc(d.error)}</td></tr>`
+    :`<tr><td>${esc(d.device)}</td><td>${(d.entries||[]).filter(e=>!e.comment).length} job(s)</td></tr>`).join('');
+  box.innerHTML=`<h3>Crontab</h3>
+  <p class="muted small">One schedule, every box. Entries are idempotent — re-saving replaces the previous version of the same tag.</p>
+  <div class="row" style="gap:8px;align-items:end;margin-bottom:12px;flex-wrap:wrap">
+    <div><label>Tag</label><input id="cron-tag" placeholder="nightly-sync" style="width:120px"></div>
+    <div><label>Cron line</label><input id="cron-line" placeholder="0 3 * * * /usr/bin/backup.sh" style="width:260px"></div>
+    <div><label>Note</label><input id="cron-note" style="width:120px"></div>
+    <button class="act" onclick="cronAdd()">Push to all</button>
+  </div>
+  <table><tr><th>Tag</th><th>Schedule</th><th>Note</th><th></th></tr>${jobs||'<tr><td colspan=4 class="muted">no fleet jobs</td></tr>'}</table>
+  <h3 style="margin-top:16px">Per-device crontab</h3>
+  <table><tr><th>Device</th><th>Entries</th></tr>${devs||'<tr><td colspan=2 class="muted">none</td></tr>'}</table>`;
+}
+async function cronAdd(){
+  const body={tag:(document.getElementById('cron-tag').value||'').trim(),line:(document.getElementById('cron-line').value||'').trim(),note:(document.getElementById('cron-note').value||'').trim()};
+  if(!body.tag||!body.line){toast('tag + cron line required',true);return;}
+  try{ const r=await api('/crontab',{method:'POST',body:JSON.stringify(body)});
+       toast(`cron '${body.tag}': ${r.ok_count} ok, ${r.fail_count} failed`); }
+  catch(e){toast(e.message,true);}
+  loadNetSection('cron');
+}
+async function cronDel(tag){
+  if(!confirm('Remove cron tag '+tag+' from every device?'))return;
+  try{ const r=await api('/crontab/remove',{method:'POST',body:JSON.stringify({tag})});
+       toast(`removed: ${r.ok_count} ok, ${r.fail_count} failed`); }
+  catch(e){toast(e.message,true);}
+  loadNetSection('cron');
+}
+
+/* ─────────────── Sensors: bandwidth / logs / temp ─────────────── */
+async function renderSensors(box){
+  box.innerHTML='<p class="muted">Loading…</p>';
+  let bw,tmp,logs;
+  try{ bw=await api('/sensors/bandwidth'); tmp=await api('/sensors/temp'); logs=await api('/sensors/logs'); }
+  catch(e){ box.innerHTML=`<div class="card" style="border-color:var(--bad)">${esc(String(e))}</div>`; return; }
+  const fmt=b=>b>=1073741824?(b/1073741824).toFixed(2)+' GiB':b>=1048576?(b/1048576).toFixed(1)+' MiB':(b/1024).toFixed(0)+' KiB';
+  const bwRows=(bw.results||[]).flatMap(d=>d.error?[`<tr><td>${esc(d.device||'?')}</td><td colspan="2" class="muted">${esc(d.error)}</td></tr>`]
+    :(d.clients||[]).slice(0,15).map(cl=>`<tr><td>${esc(d.device)}</td><td>${esc(cl.key)}</td><td>${fmt(cl.bytes_total||0)}</td></tr>`));
+  const tempRows=(tmp.results||[]).map(d=>`<tr><td>${esc(d.device||'?')}</td><td>${d.temp_c!=null?(d.temp_c>=70?'<b style="color:var(--bad)">'+d.temp_c+' °C</b>':d.temp_c+' °C'):'<span class="muted">no sensor</span>'}</td></tr>`).join('');
+  const logRows=(logs.device_logs||[]).slice(0,80).map(l=>`<tr><td class="muted">${esc(l.ts||'')}</td><td>${esc((l.msg||'').slice(0,160))}</td></tr>`).join('');
+  box.innerHTML=`<h3>Sensors</h3>
+  <div class="row" style="gap:8px;margin-bottom:12px;flex-wrap:wrap">
+    <button class="act" onclick="bwStore()">Sample bandwidth now</button>
+    <button class="act" onclick="logCollect()">Collect logs now</button>
+    <input id="sen-search" placeholder="grep filter (logs)" style="width:160px">
+  </div>
+  <h3>Bandwidth per client</h3>
+  <table><tr><th>Device</th><th>Client</th><th>Total</th></tr>${bwRows.join('')||'<tr><td colspan=3 class="muted">no samples (nlbwmon is installed on first sample)</td></tr>'}</table>
+  <h3 style="margin-top:16px">Temperature</h3>
+  <table><tr><th>Device</th><th>CPU</th></tr>${tempRows||'<tr><td colspan=2 class="muted">none</td></tr>'}</table>
+  <h3 style="margin-top:16px">Central log store</h3>
+  <table><tr><th>Time</th><th>Message</th></tr>${logRows||'<tr><td colspan=2 class="muted">no logs collected yet</td></tr>'}</table>`;
+}
+async function bwStore(){
+  try{ const r=await api('/sensors/bandwidth/store',{method:'POST',body:JSON.stringify({})});
+       toast(`bandwidth sampled: ${r.ok_count} ok, ${r.stored} rows stored`); }
+  catch(e){toast(e.message,true);}
+  loadNetSection('sensors');
+}
+async function logCollect(){
+  const body={search:(document.getElementById('sen-search').value||'').trim()};
+  try{ const r=await api('/sensors/logs/collect',{method:'POST',body:JSON.stringify(body)});
+       toast(`logs collected: ${r.ok_count} ok, ${r.stored} stored`); }
+  catch(e){toast(e.message,true);}
+  loadNetSection('sensors');
 }
 
 async function renderDyndns(target){
