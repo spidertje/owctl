@@ -57,6 +57,8 @@ seeds = [
     ("routes_devices", "INSERT INTO routes_devices(route_id,device_id) VALUES(?,?)", (1, did)),
     ("dhcp", 'INSERT INTO dhcp(device_id,vlan_id,iface,start,"limit",lease_time,enabled,ts) VALUES(?,?,?,?,?,?,?,?)', (did, 40, "lan", 100, 150, "12h", 1, owctl.now())),
     ("fw_rules", "INSERT INTO fw_rules(device_id,kind,name,ts) VALUES(?,?,?,?)", (did, "rule", "ck-r", owctl.now())),
+    ("wg_interfaces", "INSERT INTO wg_interfaces(device_id,section,listen_port,address,applied_at) VALUES(?,?,?,?,?)", (did, "wg0", 51820, "10.9.0.1/24", owctl.now())),
+    ("wg_peers", "INSERT INTO wg_peers(device_id,iface_section,section,public_key,allowed_ips,endpoint,applied_at) VALUES(?,?,?,?,?,?,?)", (did, "wg0", "wg0_peer", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", "10.9.0.2/32", "192.168.1.1:51820", owctl.now())),
 ]
 seeded = []
 for table, ins, params in seeds:

@@ -606,6 +606,20 @@ parse_vlan_details = _vlanmod.parse_vlan_details
 discover_vlans = _vlanmod.discover_vlans
 read_vlan_state = _vlanmod.read_vlan_state
 _upsert_discovered_vlan = _vlanmod._upsert_discovered_vlan
+_owctl_sys.modules.pop('owctl.wireguard', None)
+_wgmod = _owctl_il.import_module('owctl.wireguard')
+parse_wireguard = _wgmod.parse_wireguard
+valid_pubkey = _wgmod.valid_pubkey
+build_wg_iface_cmds = _wgmod.build_wg_iface_cmds
+build_wg_peer_cmds = _wgmod.build_wg_peer_cmds
+gen_wg_keys = _wgmod.gen_wg_keys
+read_wireguard = _wgmod.read_wireguard
+do_wg_interface = _wgmod.do_wg_interface
+do_wg_peer = _wgmod.do_wg_peer
+do_wg_delete = _wgmod.do_wg_delete
+# Private helpers exposed for route validation
+_valid_section_name = _wgmod._valid_section_name
+_parse_ip_network = _wgmod._parse_ip_network
 _owctl_sys.modules.pop('owctl.switch', None)
 _switchmod = _owctl_il.import_module('owctl.switch')
 read_switch_ports = _switchmod.read_switch_ports
