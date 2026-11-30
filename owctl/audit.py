@@ -82,6 +82,15 @@ def audit_status(st):
             add("disk_full", "MEDIUM", f"Overlay disk {st['disk_used_pct']}% used",
                 detail=st.get("disk", ""), rec="Free space or move logs; a full overlay bricks config writes")
 
+
+    # IPv6 Prefix Delegation missing
+    if st.get("wan6_status") and st["wan6_status"].get("up") and not st["wan6_status"].get("has_pd"):
+        # Check if any lan section has RA enabled
+        if any(section.get("ra") for section in st.get("lan_sections", [])):
+            add("ipv6_pd_missing", "LOW", "IPv6 Prefix Delegation missing on WAN6",
+                detail="WAN6 is up but no PD delegated, and LAN sections have RA enabled.",
+                rec="Enable PD on WAN6 or disable RA on LAN sections.")
+
     # thermal
     if st.get("cpu_temp_c") is not None:
         if st["cpu_temp_c"] >= 85:

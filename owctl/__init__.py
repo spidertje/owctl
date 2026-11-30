@@ -639,6 +639,13 @@ _wifimod = _owctl_il.import_module('owctl.wifi')
 _parse_wifi_ifaces = _wifimod._parse_wifi_ifaces
 _wifi_radios = _wifimod._wifi_radios
 _parse_wifi_radios = _wifimod._parse_wifi_radios
+_owctl_sys.modules.pop('owctl.ipv6', None)
+_ipv6mod = _owctl_il.import_module('owctl.ipv6')
+parse_dhcp_ipv6 = _ipv6mod.parse_dhcp_ipv6
+parse_wan6_status = _ipv6mod.parse_wan6_status
+read_ipv6 = _ipv6mod.read_ipv6
+build_ipv6_cmds = _ipv6mod.build_ipv6_cmds
+do_ipv6_apply = _ipv6mod.do_ipv6_apply
 _owctl_sys.modules.pop('owctl.wifi_roam', None)
 _wifiroammod = _owctl_il.import_module('owctl.wifi_roam')
 # Re-export key functions for the package namespace
