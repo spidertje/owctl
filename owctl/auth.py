@@ -61,6 +61,8 @@ _ADMIN_ONLY_PATHS = {
     # WireGuard fabric
     "/api/wireguard/interface", "/api/wireguard/peer",
     "/api/wireguard/link", "/api/wireguard/delete",
+    # IPv6 apply endpoint
+    "/api/ipv6/apply",
     # guest network (fleet-wide SSID+VLAN+isolation)
     "/api/guest-network/apply", "/api/guest-network/remove",
     # adoption (zero-touch enroll)
