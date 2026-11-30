@@ -643,6 +643,16 @@ _owctl_sys.modules.pop('owctl.wifi_roam', None)
 _wifiroammod = _owctl_il.import_module('owctl.wifi_roam')
 # Re-export key functions for the package namespace
 # (parse_roam_config, build_roam_cmds, read_roam_config, parse_station_dump, read_station_map)
+_owctl_sys.modules.pop('owctl.client_rules', None)
+_clientrulesmod = _owctl_il.import_module('owctl.client_rules')
+normalize_mac = _clientrulesmod.normalize_mac
+block_rule_name = _clientrulesmod.block_rule_name
+allow_rule_name = _clientrulesmod.allow_rule_name
+build_block_rule_cmds = _clientrulesmod.build_block_rule_cmds
+build_isolation_cmds = _clientrulesmod.build_isolation_cmds
+read_client_rules = _clientrulesmod.read_client_rules
+apply_block = _clientrulesmod.apply_block
+apply_isolation = _clientrulesmod.apply_isolation
 _owctl_sys.modules.pop('owctl.maintenance', None)
 _maintenancemod = _owctl_il.import_module('owctl.maintenance')
 _prune_backup_copies = _maintenancemod._prune_backup_copies

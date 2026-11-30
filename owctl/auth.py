@@ -56,6 +56,7 @@ _ADMIN_ONLY_PATHS = {
     # WireGuard fabric
     "/api/wireguard/interface", "/api/wireguard/peer",
     "/api/wireguard/link", "/api/wireguard/delete",
+    "/api/client-rules", "/api/client-rules/{rid}", "/api/wifi/isolation",
     # guest network (fleet-wide SSID+VLAN+isolation)
     "/api/guest-network/apply", "/api/guest-network/remove",
 }

@@ -269,6 +269,11 @@ def init_db():
         except sqlite3.OperationalError:
             pass  # corrupt index state must never block startup; tables still work
 
+    execute("""CREATE TABLE IF NOT EXISTS client_rules(
+        id INTEGER PRIMARY KEY, mac TEXT UNIQUE,
+        action TEXT CHECK(action IN ('block','allow')), comment TEXT, created_at TEXT
+    )""")
+
 
 def log_action(device, action, detail='', ok=None, error=''):
     """Insert an audit-log row for a mutating operation. Never raises — logging
