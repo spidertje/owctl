@@ -58,6 +58,8 @@ _ADMIN_ONLY_PATHS = {
     "/api/wireguard/link", "/api/wireguard/delete",
     # guest network (fleet-wide SSID+VLAN+isolation)
     "/api/guest-network/apply", "/api/guest-network/remove",
+    # adoption (zero-touch enroll)
+    "/api/adoption/enroll",
 }
 
 
