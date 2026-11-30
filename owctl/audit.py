@@ -109,6 +109,32 @@ def audit_status(st):
                 detail=", ".join(a.get("essid", "?") for a in wpa2_psk_aps),
                 rec="Prefer WPA2/WPA3 (sae) or mixed sae+psk2")
 
+    # guest network isolation: check for guest_ wifi-iface bridged into LAN
+    # The SSH check gathers raw `uci show wireless` text in st.get("raw_wireless")
+    # or structured wifi iface data with network fields in st.get("wifi")
+    raw_wireless = st.get("raw_wireless") or ""
+    wifi_ifaces = st.get("wifi", [])
+    guest_on_lan = False
+    if raw_wireless:
+        # Parse uci show wireless for guest_ sections with network=lan
+        for line in raw_wireless.splitlines():
+            line = line.strip()
+            if line.startswith("wireless.guest_") and ".network=" in line and "network='lan'" in line:
+                guest_on_lan = True
+                break
+    elif wifi_ifaces:
+        # Fallback to structured data
+        for iface in wifi_ifaces:
+            if (isinstance(iface, dict) and iface.get("section", "").startswith("guest_")
+                    and iface.get("network") == "lan"):
+                guest_on_lan = True
+                break
+    if guest_on_lan:
+        add("guest_not_isolated", "HIGH",
+            "Guest WiFi interface is bridged into LAN (no VLAN isolation)",
+            "Guest traffic has full LAN access; create a VLAN and assign guest WiFi to it",
+            "Configure guest network with a dedicated VLAN and firewall zone")
+
     if st.get("device_date"):
         try:
             dev_t = datetime.strptime(st["device_date"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)

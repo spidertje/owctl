@@ -503,7 +503,8 @@ _DEVICE_SCOPED_TABLES = (
     "config_hashes", "findings", "active_findings", "log_entries", "backups",
     "config_history", "traffic_samples", "device_heartbeats", "offline_events",
     "owctl_actions", "dhcp", "dns", "dyndns", "qos", "fw_rules",
-    "device_status", "pending_applies", "vlans_devices", "routes_devices")
+    "device_status", "pending_applies", "vlans_devices", "routes_devices",
+    "guest_devices")
 
 
 @owctl.app.delete("/api/devices/{did}")
@@ -1596,6 +1597,97 @@ async def device_guest_wifi(request: Request, did: int):
     except Exception as e:
         owctl.log_action(cur[0], 'guest_wifi', '', ok=False, error=str(e))
         raise HTTPException(502, owctl.enrich_device_error(cur[0], str(e), "guest_wifi"))
+
+
+@owctl.app.get("/api/guest-network")
+def get_guest_network():
+    """Read the fleet-wide guest network spec + per-device state."""
+    return owctl.read_guest_network()
+
+
+@owctl.app.post("/api/guest-network/apply")
+async def apply_guest_network(request: Request):
+    """
+    Apply a fleet-wide guest network: SSID + VLAN + optional firewall isolation.
+    Body: {ssid, password, vlan_id, subnet, dhcp?, isolate?, devices: [{id, role}]}
+    Persists one row to guest_network and per-device-step rows to guest_devices.
+    """
+    d = await request.json()
+    ssid = d.get("ssid", "")
+    password = d.get("password", "")
+    vlan_id = d.get("vlan_id")
+    subnet = d.get("subnet", "")
+    dhcp = d.get("dhcp", False)
+    isolate = d.get("isolate", False)
+    devices = d.get("devices", [])
+
+    if not ssid or not password or not vlan_id or not subnet:
+        raise HTTPException(400, "ssid, password, vlan_id, subnet required")
+    if not devices:
+        raise HTTPException(400, "devices list required")
+
+    # Validate vlan_id and subnet
+    try:
+        vlan_id = int(vlan_id)
+    except (TypeError, ValueError):
+        raise HTTPException(400, "vlan_id must be integer")
+    if not (1 <= vlan_id <= 4094):
+        raise HTTPException(400, "vlan_id must be 1..4094")
+    try:
+        ipaddress.ip_network(subnet, strict=False)
+    except ValueError:
+        raise HTTPException(400, "invalid subnet CIDR")
+
+    spec = {
+        "ssid": ssid,
+        "password": password,
+        "vlan_id": vlan_id,
+        "subnet": subnet,
+        "dhcp": dhcp,
+        "isolate": isolate,
+        "devices": devices,
+    }
+
+    ok_count, fail_count, results = owctl.apply_guest_network(spec)
+
+    # Persist spec
+    owctl.execute("""INSERT INTO guest_network(id, ssid, vlan_id, subnet, dhcp, isolate, applied_at)
+                     VALUES(1,?,?,?,?,?,?)
+                     ON CONFLICT(id) DO UPDATE SET
+                       ssid=excluded.ssid, vlan_id=excluded.vlan_id, subnet=excluded.subnet,
+                       dhcp=excluded.dhcp, isolate=excluded.isolate, applied_at=excluded.applied_at""",
+                  (ssid, vlan_id, subnet, 1 if dhcp else 0, 1 if isolate else 0, owctl.now()))
+
+    # Persist per-device-step rows
+    for r in results:
+        if r.get("scope") == "device":
+            # Find device id by name
+            dev_row = owctl.q("SELECT id FROM devices WHERE name=?", (r["device"],))
+            dev_id = dev_row[0]["id"] if dev_row else None
+            if dev_id:
+                # Find role from input devices list
+                role = next((dev["role"] for dev in devices if dev["id"] == dev_id), "ap")
+                owctl.execute("""INSERT INTO guest_devices(device_id, role, step, ok, applied_at)
+                                 VALUES(?,?,?,?,?)
+                                 ON CONFLICT(device_id, step) DO UPDATE SET
+                                   role=excluded.role, ok=excluded.ok, applied_at=excluded.applied_at""",
+                              (dev_id, role, r["step"], 1 if r["ok"] else 0, owctl.now()))
+
+    return {"ok": ok_count, "failed": fail_count, "results": results}
+
+
+@owctl.app.post("/api/guest-network/remove")
+async def remove_guest_network_endpoint(request: Request):
+    """Remove the fleet-wide guest network (wifi ifaces, firewall zone+rule, guest_devices).
+    Body: {drop_vlan?: bool}. Leaves VLAN unless drop_vlan=true."""
+    try:
+        d = await request.json()
+    except Exception:
+        d = {}
+    drop_vlan = d.get("drop_vlan", False)
+
+    ok_count, fail_count, results = owctl.remove_guest_network(drop_vlan=drop_vlan)
+    return {"ok": ok_count, "failed": fail_count, "results": results}
 
 
 @owctl.app.get("/api/devices/{did}/wifi-config")

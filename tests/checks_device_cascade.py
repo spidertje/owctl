@@ -57,6 +57,7 @@ seeds = [
     ("routes_devices", "INSERT INTO routes_devices(route_id,device_id) VALUES(?,?)", (1, did)),
     ("dhcp", 'INSERT INTO dhcp(device_id,vlan_id,iface,start,"limit",lease_time,enabled,ts) VALUES(?,?,?,?,?,?,?,?)', (did, 40, "lan", 100, 150, "12h", 1, owctl.now())),
     ("fw_rules", "INSERT INTO fw_rules(device_id,kind,name,ts) VALUES(?,?,?,?)", (did, "rule", "ck-r", owctl.now())),
+    ("guest_devices", "INSERT INTO guest_devices(device_id,role,step,ok,applied_at) VALUES(?,?,?,?,?)", (did, "ap", "vlan", 1, owctl.now())),
 ]
 seeded = []
 for table, ins, params in seeds:
