@@ -89,21 +89,47 @@ def _db_backup(force=False):
 
 def _prune_retention():
     """Bound the unbounded tables (findings, api_audit, config_history,
-    device_heartbeats, owctl_actions). Runs in the scheduler loop; a failed
-    prune is logged and swallowed — housekeeping must never kill the loop.
+    device_heartbeats, owctl_actions, log_entries, traffic_samples,
+    offline_events, alert_log, config_hashes, backups rows).
+    Runs in the scheduler loop; a failed prune is logged and swallowed —
+    housekeeping must never kill the loop.
     ts columns store UTC 'YYYY-MM-DD HH:MM:SS.mmm' strings, so lexicographic
     comparison against a UTC cutoff is correct.
     """
     logger = logging.getLogger("owctl")
     try:
         from datetime import timedelta
-        pruned = {}
-        for table, keep_days in (("findings", 120), ("api_audit", 90),
-                                 ("config_history", 180), ("device_heartbeats", 30),
-                                 ("owctl_actions", 180)):
-            cut = (datetime.now(timezone.utc) - timedelta(days=keep_days)).strftime("%Y-%m-%d %H:%M:%S")
+        import os
+        def keep(table, env_var, default_days):
+            val = os.environ.get(env_var)
+            if val is not None:
+                try:
+                    days = int(val)
+                except ValueError:
+                    days = default_days
+            else:
+                days = default_days
+            cut = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
             owctl.execute(f"DELETE FROM {table} WHERE ts < ?", (cut,))
-            pruned[table] = keep_days
+            return days
+        pruned = {}
+        pruned["findings"] = keep("findings", "OWCTL_KEEP_FINDINGS_DAYS", 120)
+        pruned["api_audit"] = keep("api_audit", "OWCTL_KEEP_AUDIT_DAYS", 90)
+        pruned["config_history"] = keep("config_history", "OWCTL_KEEP_CONFIG_DAYS", 180)
+        pruned["device_heartbeats"] = keep("device_heartbeats", "OWCTL_KEEP_HEARTBEATS_DAYS", 30)
+        pruned["owctl_actions"] = keep("owctl_actions", "OWCTL_KEEP_ACTIONS_DAYS", 180)
+        # New tables below
+        pruned["log_entries"] = keep("log_entries", "OWCTL_LOG_KEEP_DAYS", 30)
+        pruned["traffic_samples"] = keep("traffic_samples", "OWCTL_TRAFFIC_KEEP_DAYS", 14)
+        pruned["offline_events"] = keep("offline_events", "OWCTL_OFFLINE_KEEP_DAYS", 90)
+        pruned["alert_log"] = keep("alert_log", "OWCTL_ALERT_KEEP_DAYS", 90)
+        # config_hashes: keep 180 days IF it has a timestamp column (it does: ts TEXT)
+        pruned["config_hashes"] = keep("config_hashes", "OWCTL_CONFIG_HASHES_DAYS", 180)
+        # backups: keep 90 days of rows only; NEVER auto-delete backup FILES on disk
+        # (file retention is separate in _prune_backup_copies)
+        backup_cut = (datetime.now(timezone.utc) - timedelta(days=90)).strftime("%Y-%m-%d %H:%M:%S")
+        owctl.execute("DELETE FROM backups WHERE ts < ?", (backup_cut,))
+        pruned["backups"] = 90
         logger.info("retention prune done (keep: %s)",
                     ", ".join(f"{k} {v}d" for k, v in pruned.items()))
         return {"ok": True, "keep_days": pruned}
