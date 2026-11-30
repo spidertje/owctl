@@ -339,7 +339,8 @@ def remove_guest_network(drop_vlan: bool = False) -> tuple:
                 for sec_name, body in wireless.items():
                     if (isinstance(body, dict) and sec_name.startswith("guest_")
                             and body.get("type") == "wifi-iface"
-                            and body.get("network") == f"vlan_{vid}"):
+                            and body.get("network") == f"vlan_{vid}"
+                            and re.fullmatch(r"[A-Za-z0-9_-]+", sec_name)):
                         owctl._exec_capture(c, f"uci delete wireless.{sec_name}", timeout=10)
 
                 # 2. Delete firewall zone and lan->guest rule
