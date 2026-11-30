@@ -3048,3 +3048,149 @@ async def adoption_enroll(request: Request):
         return {"ok": True, "device": result["device"], "steps": result["steps"]}
     else:
         raise HTTPException(409, f"duplicate host {host}") if "already registered" in (result.get("steps", [{}])[0].get("error", "")) else HTTPException(400, result.get("steps", [{}])[0].get("error", "enroll failed"))
+
+
+
+@owctl.app.get("/api/crontab")
+async def api_crontab():
+    """List all cron jobs from the registry and per-device crontabs.
+    
+    GET /api/crontab -> {'jobs': DB rows, 'devices': per ssh device owctl.read_crontab, non-ssh error entries}
+    """
+    # Get all cron_jobs from DB
+    jobs = owctl.q("SELECT * FROM cron_jobs ORDER BY tag")
+    
+    # Read per-device crontab
+    # Need device list - get all devices
+    devices = owctl.q("SELECT * FROM devices ORDER BY id")
+    
+    device_entries = []
+    for dev in devices:
+        entry = owctl.read_crontab(dev)
+        if 'error' in entry:
+            # non-ssh error entries still included
+            device_entries.append(entry)
+        else:
+            device_entries.append(entry)
+    
+    return {'jobs': jobs, 'devices': device_entries}
+
+
+@owctl.app.post("/api/crontab")
+async def api_crontab_add(request: Request):
+    """Add a crontab entry.
+    
+    Body: {tag, line, note?, device_ids?}
+    Validates tag AND line before any DB write or SSH call.
+    Upsert cron_jobs ON CONFLICT(tag).
+    Fan-out owctl.do_cron_add.
+    Response: ok_count/fail_count/results
+    """
+    import json
+    d = await request.json()
+    tag = (d.get("tag") or "").strip()
+    line = (d.get("line") or "").strip()
+    note = (d.get("note") or "").strip()
+    device_ids = d.get("device_ids")
+    
+    # Validate tag AND line before any DB write or SSH call
+    try:
+        owctl.validate_cron_line(line)
+    except Exception as e:
+        raise HTTPException(400, str(e))
+    
+    try:
+        owctl.TAG_RE.fullmatch(tag)
+    except Exception:
+        raise HTTPException(400, "Invalid tag")
+    
+    # Upsert cron_jobs ON CONFLICT(tag)
+    owctl.execute(
+        """INSERT INTO cron_jobs(tag, line, note, created_at) VALUES(?,?,?,?)
+           ON CONFLICT(tag) DO UPDATE SET line=excluded.line, note=excluded.note, created_at=excluded.created_at""",
+        (tag, line, note, owctl.now())
+    )
+    
+    # Determine which devices to apply to
+    if device_ids:
+        devs = [x for x in owctl.q("SELECT * FROM devices ORDER BY id") if x["id"] in device_ids]
+    else:
+        devs = owctl.q("SELECT * FROM devices ORDER BY id")
+    
+    # Fan-out do_cron_add
+    # Monkeypatchable: owctl.do_cron_add
+    import owctl.cronman as cm
+    
+    results = []
+    ok_count = 0
+    fail_count = 0
+    
+    for dev in devs:
+        try:
+            # Use the monkeypatchable function
+            if 'do_cron_add' in dir(owctl):
+                fn = getattr(owctl, 'do_cron_add')
+            else:
+                fn = cm.do_cron_add
+            fn(dev, tag, line, apply=True)
+            results.append({'device': dev['name'], 'ok': True})
+            ok_count += 1
+        except Exception as e:
+            results.append({'device': dev['name'], 'ok': False, 'error': str(e)})
+            fail_count += 1
+    
+    return {'ok_count': ok_count, 'fail_count': fail_count, 'results': results}
+
+
+@owctl.app.post("/api/crontab/remove")
+async def api_crontab_remove(request: Request):
+    """Remove a crontab entry.
+    
+    Body: {tag, device_ids?}
+    Unknown tag 404.
+    Fan-out owctl.do_cron_remove, then delete DB row.
+    """
+    import json
+    d = await request.json()
+    tag = (d.get("tag") or "").strip()
+    device_ids = d.get("device_ids")
+    
+    if not tag:
+        raise HTTPException(400, "tag is required")
+    
+    # Check if tag exists in DB (for 404)
+    existing = owctl.q("SELECT 1 FROM cron_jobs WHERE tag=?", (tag,))
+    if not existing:
+        raise HTTPException(404, f"Unknown tag: {tag}")
+    
+    # Determine which devices to remove from
+    if device_ids:
+        devs = [x for x in owctl.q("SELECT * FROM devices ORDER BY id") if x["id"] in device_ids]
+    else:
+        devs = owctl.q("SELECT * FROM devices ORDER BY id")
+    
+    # Fan-out do_cron_remove
+    results = []
+    ok_count = 0
+    fail_count = 0
+    
+    for dev in devs:
+        try:
+            if 'do_cron_remove' in dir(owctl):
+                fn = getattr(owctl, 'do_cron_remove')
+                fn(dev, tag)
+            else:
+                from owctl.cronman import build_remove_cmds
+                cmds = build_remove_cmds(tag)
+                for cmd in cmds:
+                    owctl._run_ssh(dev, cmd, 'cronman', f'remove {tag}', 'cron updated')
+                results.append({'device': dev['name'], 'ok': True})
+                ok_count += 1
+        except Exception as e:
+            results.append({'device': dev['name'], 'ok': False, 'error': str(e)})
+            fail_count += 1
+    
+    # Delete DB row
+    owctl.execute("DELETE FROM cron_jobs WHERE tag=?", (tag,))
+    
+    return {'ok_count': ok_count, 'fail_count': fail_count, 'results': results}

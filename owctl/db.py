@@ -280,6 +280,9 @@ def init_db():
         id INTEGER PRIMARY KEY, mac TEXT UNIQUE,
         action TEXT CHECK(action IN ('block','allow')), comment TEXT, created_at TEXT
     )""")
+    execute("""CREATE TABLE IF NOT EXISTS cron_jobs(
+        id INTEGER PRIMARY KEY, tag TEXT UNIQUE, line TEXT, enabled INTEGER DEFAULT 1,
+        note TEXT, created_at TEXT)""")
 
 
 def log_action(device, action, detail='', ok=None, error=''):
