@@ -137,6 +137,23 @@ check("spec dhcp matches", spec_got["dhcp"] == 1)
 check("spec isolate matches", spec_got["isolate"] == 1)
 check("devices list present", isinstance(j.get("devices"), list))
 
+# Check per-device dict has step/ok keys (Fix C)
+devices = j.get("devices", [])
+check("devices: at least 1 device", len(devices) >= 1)
+for dev in devices:
+    check(f"device {dev.get('name')}: has step key", "step" in dev)
+    check(f"device {dev.get('name')}: has ok key", "ok" in dev)
+    check(f"device {dev.get('name')}: has applied_at key", "applied_at" in dev)
+
+# Verify step/ok values match what apply stored (from guest_devices table)
+db_rows = owctl.q("SELECT device_id, step, ok FROM guest_devices ORDER BY device_id, step")
+for db_row in db_rows:
+    dev_id = db_row["device_id"]
+    # Find corresponding device-step in API response (one entry per device-step)
+    api_dev = next((d for d in devices if d["device_id"] == dev_id and d.get("step") == db_row["step"]), None)
+    check(f"device {dev_id} step {db_row['step']}: step matches DB", api_dev is not None)
+    check(f"device {dev_id} step {db_row['step']}: ok matches DB", api_dev and api_dev.get("ok") == bool(db_row["ok"]))
+
 # --- 5. Remove endpoint - mock the SSH operations ---
 def mock_remove_guest_network(drop_vlan: bool = False):
     """Mock remove function that simulates cleanup without actual SSH."""
