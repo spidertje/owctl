@@ -42,6 +42,7 @@ _ADMIN_ONLY_PATHS = {
     "/api/devices/{did}/policy-routes", "/api/devices/{did}/bgp",
     "/api/routes/apply", "/api/routes/delete",
     "/api/desired/profiles",
+    "/api/desired/profiles/{pid}",
     "/api/desired/diff",
     "/api/desired/apply",
     # Explicitly categorized 2026-11-05 (audit info finding): every mutating

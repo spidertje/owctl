@@ -9,6 +9,7 @@ tmp = tempfile.mkdtemp()
 os.environ["OWCTL_DATA"] = tmp
 os.environ["OWCTL_ALLOW_OPEN"] = "1"
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import owctl  # noqa: E402
 from fastapi.testclient import TestClient
 
@@ -22,10 +23,10 @@ def check(name, cond, extra=""):
 owctl.init_db()
 
 # parse_uci_flat test
-test_uci_output = "dhcp.lan.ipaddr='192.168.1.1'
+test_uci_output = """dhcp.lan.ipaddr='192.168.1.1'
 dhcp.lan.dhcpv4='server'
 wireless.r0.ssid='My Network'
-wireless.r0.encryption='OPEN'"
+wireless.r0.encryption='OPEN'"""
 parsed = owctl.parse_uci_flat(test_uci_output)
 check("parse_uci_flat (quoted)", parsed.get("dhcp.lan.ipaddr") == "192.168.1.1", f"got {parsed.get('dhcp.lan.ipaddr')}")
 check("parse_uci_flat (unquoted)", parsed.get("wireless.r0.encryption") == "OPEN", f"got {parsed.get('wireless.r0.encryption')}")
@@ -34,7 +35,7 @@ check("parse_uci_flat (unquoted)", parsed.get("wireless.r0.encryption") == "OPEN
 current = {"dhcp.lan.ipaddr": "192.168.1.1"}
 items = [{"config": "dhcp", "section": "lan", "option": "ipaddr", "desired": "10.0.0.1"}]
 diff = owctl.compute_diff(current, items)
-check("compute_diff (mismatch)", diff == [{"config": "dhcp", "section": "lan", "option": "ipaddr", "current": "192.168.1.1", "desired": "10.0.0.1", "action": "set"}"], f"got {diff}")
+check("compute_diff (mismatch)", diff == [{"config": "dhcp", "section": "lan", "option": "ipaddr", "current": "192.168.1.1", "desired": "10.0.0.1", "action": "set"}], f"got {diff}")
 
 items2 = [{"config": "dhcp", "section": "lan", "option": "ipaddr", "desired": "192.168.1.1"}]
 diff2 = owctl.compute_diff(current, items2)
@@ -59,10 +60,21 @@ cmds = owctl.build_desired_cmds([
     {"config": "dhcp", "section": "lan", "option": "dhcpv4", "value": "server"},
 ])
 check("build_desired_cmds (commands)", cmds == [
-    "uci set dhcp.lan.ipaddr=10.0.0.1",
-    "uci set dhcp.lan.dhcpv4=server",
+    "uci set dhcp.lan.ipaddr='10.0.0.1'",
+    "uci set dhcp.lan.dhcpv4='server'",
     "uci commit dhcp"],
     f"got {cmds}")
+
+# injection invariant: values only ever embedded via _uci_quote
+_evil = "a'; reboot; echo '"
+_ecmds = owctl.build_desired_cmds([{"config": "dhcp", "section": "lan", "option": "ipaddr", "value": _evil}])
+check("build_desired_cmds quotes hostile value",
+      _ecmds[0] == "uci set dhcp.lan.ipaddr=" + owctl._uci_quote(_evil),
+      f"got {_ecmds[0]}")
+check("build_desired_cmds keeps metachars inside outer quotes",
+      (lambda a: a.startswith("'") and a.endswith("'") and "; reboot;" in a[1:-1])(
+          _ecmds[0].split("uci set dhcp.lan.ipaddr=", 1)[1]),
+      f"got {_ecmds}")
 
 # read_uci_config test (mocked)
 mock_dev = {"host": "10.99.0.1", "access": "ssh", "name": "test-device"}
@@ -82,13 +94,13 @@ try:
     check("GET /api/desired/profiles (200)", response.status_code == 200, f"status {response.status_code}")
     if response.status_code == 200:
         profs = response.json().get("profiles", [])
-        check("GET has profiles", len(profs) > 0, f"got {len(profiles)} profiles")
+        check("GET returns profiles list", isinstance(profs, list), f"got {profs!r}")
 except Exception as e:
     check("GET /api/desired/profiles", False, f"{type(e).__name__}: {e}")
 
 # Endpoint: POST /api/desired/profiles
 try:
-    response = client.post("/api/desired/profiles", json={"name": "test-profile-1", "note": "Test profile", "items": [{"config": "dhcp", "section": "lan", "option": "ipaddr", "value": "10.0.0.1"}]")
+    response = client.post("/api/desired/profiles", json={"name": "test-profile-1", "note": "Test profile", "items": [{"config": "dhcp", "section": "lan", "option": "ipaddr", "value": "10.0.0.1"}]})
     check("POST /api/desired/profiles (200)", response.status_code == 200, f"status {response.status_code}")
     if response.status_code == 200:
         prof_id = response.json().get("id")
@@ -98,7 +110,7 @@ except Exception as e:
 
 # Endpoint: DELETE /api/desired/profiles/{pid}
 try:
-    resp = client.post("/api/desired/profiles", json={"name": "temp-del-prof", "note": "Temp", "items": [{"config": "dhcp", "section": "lan", "option": "ipaddr", "value": "10.0.0.1"}]")
+    resp = client.post("/api/desired/profiles", json={"name": "temp-del-prof", "note": "Temp", "items": [{"config": "dhcp", "section": "lan", "option": "ipaddr", "value": "10.0.0.1"}]})
     if resp.status_code == 200:
         pid = resp.json()["id"]
         del_resp = client.delete(f"/api/desired/profiles/{pid}")
@@ -110,7 +122,7 @@ except Exception as e:
 
 # Endpoint: POST /api/desired/diff
 try:
-    client.post("/api/desired/profiles", json={"name": "test-diff-prof", "items": [{"config": "dhcp", "section": "lan", "option": "ipaddr", "value": "10.0.0.1"}]")
+    client.post("/api/desired/profiles", json={"name": "test-diff-prof", "items": [{"config": "dhcp", "section": "lan", "option": "ipaddr", "value": "10.0.0.1"}]})
     diff_resp = client.post("/api/desired/diff", json={"profile_id": 1})
     if diff_resp.status_code in (200, 400, 404):
         check("POST /api/desired/diff", True, f"status {diff_resp.status_code}")
@@ -121,7 +133,7 @@ except Exception as e:
 
 # Endpoint: POST /api/desired/apply
 try:
-    client.post("/api/desired/profiles", json={"name": "test-apply-prof", "items": [{"config": "dhcp", "section": "lan", "option": "ipaddr", "value": "10.0.0.1"}]")
+    client.post("/api/desired/profiles", json={"name": "test-apply-prof", "items": [{"config": "dhcp", "section": "lan", "option": "ipaddr", "value": "10.0.0.1"}]})
     apply_resp = client.post("/api/desired/apply", json={"profile_id": 1})
     check("POST /api/desired/apply (200)", apply_resp.status_code == 200, f"status {apply_resp.status_code}")
     if apply_resp.status_code == 200:
@@ -132,8 +144,9 @@ try:
 except Exception as e:
     check("POST /api/desired/apply", False, f"{type(e).__name__}: {e}")
 
-print(f"
-=== SUMMARY ===
-{len(CHECKS)} checks run")
+print(f"\n=== SUMMARY ===\n{sum(1 for c in CHECKS if c[1])}/{len(CHECKS)} checks passed")
+if not CHECKS:
+    print("FATAL: no checks ran")
+    sys.exit(1)
 if any(not c[1] for c in CHECKS):
     sys.exit(1)

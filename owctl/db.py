@@ -269,6 +269,14 @@ def init_db():
         except sqlite3.OperationalError:
             pass  # corrupt index state must never block startup; tables still work
 
+    execute("""CREATE TABLE IF NOT EXISTS desired_profiles(
+        id INTEGER PRIMARY KEY, name TEXT UNIQUE, note TEXT, created_at TEXT
+    )""")
+    execute("""CREATE TABLE IF NOT EXISTS desired_items(
+        id INTEGER PRIMARY KEY, profile_id INTEGER, config TEXT, section TEXT, option TEXT, value TEXT,
+        UNIQUE(profile_id, config, section, option)
+    )""")
+
 
 def log_action(device, action, detail='', ok=None, error=''):
     """Insert an audit-log row for a mutating operation. Never raises — logging
@@ -295,10 +303,3 @@ def get_setting(k, d=None):
 def set_setting(k, v):
     execute("INSERT INTO settings(key,value) VALUES(?,?) "
             "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (k, str(v)))
-
-    execute("""CREATE TABLE IF NOT EXISTS desired_profiles(
-        id INTEGER PRIMARY KEY, name TEXT UNIQUE, note TEXT, created_at TEXT
-    """)
-    execute("""CREATE TABLE IF NOT EXISTS desired_items(
-        id INTEGER PRIMARY KEY, profile_id INTEGER, config TEXT, section TEXT, option TEXT, value TEXT, UNIQUE(profile_id, config, section, option)
-    """)

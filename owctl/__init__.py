@@ -762,15 +762,10 @@ read_uci_config = _desiredmod.read_uci_config
 apply_desired = _desiredmod.apply_desired# Desired state endpoints
 @app.get("/api/desired/profiles")
 def list_desired_profiles():
-    rows = execute(
-        "SELECT id, name, note, created_at FROM desired_profiles ORDER BY name"
-    )
+    rows = q("SELECT id, name, note, created_at FROM desired_profiles ORDER BY name")
     profiles = []
     for r in rows:
-        items = execute(
-            "SELECT config, section, option, value FROM desired_items WHERE profile_id=? ORDER BY config, section, option",
-            (r["id"],)
-        )
+        items = q("SELECT config, section, option, value FROM desired_items WHERE profile_id=? ORDER BY config, section, option", (r["id"],))
         profiles.append({
             "id": r["id"],
             "name": r["name"],
@@ -796,9 +791,9 @@ async def create_desired_profile(request: Request):
             item.get("value", "")
         )
     execute(
-        "INSERT INTO desired_profiles(id, name, note, created_at) "
-        "VALUES (nextval('desired_profiles_id_seq'::regclass), ?, ?, ?) "
-        "ON CONFLICT(name) DO UPDATE note=excluded.note",
+        "INSERT INTO desired_profiles(name, note, created_at) "
+        "VALUES(?,?,?) "
+        "ON CONFLICT(name) DO UPDATE SET note=excluded.note",
         (name, note, now()),
     )
     prof = q("SELECT id FROM desired_profiles WHERE name=?", (name,))[0]
@@ -825,10 +820,7 @@ async def desired_diff(request: Request):
     device_ids = d.get("device_ids")
     if profile_id is None:
         raise HTTPException(400, "profile_id required")
-    prof_items = execute(
-        "SELECT config, section, option, value FROM desired_items WHERE profile_id=?",
-        (profile_id,)
-    )
+    prof_items = q("SELECT config, section, option, value FROM desired_items WHERE profile_id=?", (profile_id,))
     item_list = [
         {"config": i["config"], "section": i["section"], "option": i["option"], "desired": i["value"]}
         for i in prof_items
@@ -874,10 +866,7 @@ async def desired_apply(request: Request):
     device_ids = d.get("device_ids")
     if profile_id is None:
         raise HTTPException(400, "profile_id required")
-    prof_items = execute(
-        "SELECT config, section, option, value FROM desired_items WHERE profile_id=?",
-        (profile_id,)
-    )
+    prof_items = q("SELECT config, section, option, value FROM desired_items WHERE profile_id=?", (profile_id,))
     item_list = [
         {"config": i["config"], "section": i["section"], "option": i["option"], "desired": i["value"]}
         for i in prof_items

@@ -52,16 +52,16 @@ def compute_diff(current: dict, items: list) -> list:
         sec = item["section"]
         opt = item["option"]
         desired = str(item["desired"])
-        cur_key = "{}.{}".format(sec, opt)
-        current = current.get(cur_key)
-        if current == desired:
+        cur_key = "{}.{}.{}".format(cfg, sec, opt)
+        cur_val = current.get(cur_key)
+        if cur_val == desired:
             continue  # no diff
         out.append(
             {
                 "config": cfg,
                 "section": sec,
                 "option": opt,
-                "current": current,
+                "current": cur_val,
                 "desired": desired,
                 "action": "set",
             }
@@ -112,7 +112,8 @@ def build_desired_cmds(items: list) -> list:
             val = item.get("value") or item.get("desired")
             if val is None:
                 raise KeyError("item has no 'value' or 'desired' key")
-            assignment = "{}.{}={}".format(item["section"], item["option"], val)
+            assignment = "{}.{}={}".format(
+                item["section"], item["option"], owctl._uci_quote(str(val)))
             cmds.append("uci set {}.{}".format(cfg, assignment))
         cmds.append("uci commit {}".format(cfg))
     return cmds
@@ -166,7 +167,7 @@ def apply_desired(dev, items: list, apply: bool = True) -> dict:
     combined = "\n".join(cmds) + "\n"
 
     try:
-        owctl._run_ssh(dev, combined, "config_apply", "config apply on {}".format(dev["name"]))
+        owctl._run_ssh(dev, combined, "config_apply", "config apply on {}".format(dev["name"]), "desired state applied")
         owctl.set_pending(dev, "config", apply)
         return {"ok": True, "detail": "applied {} changes".format(len(items))}
     except HTTPException:
