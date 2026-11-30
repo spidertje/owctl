@@ -66,6 +66,13 @@ check("GET /docs/oauth2-redirect no-auth not 401", r.status_code != 401)
 r = httpx.get(f"{base}/api/devices", timeout=5)
 check("GET /api/devices no-auth returns 401", r.status_code == 401)
 
+
+
+# (e) README.md mentions OWCTL_CRED_KEY (credential encryption visibility)
+with open("/opt/data/wt/fix-ops/README.md") as f:
+    readme = f.read()
+check("README.md mentions OWCTL_CRED_KEY", "OWCTL_CRED_KEY" in readme)
+
 server.should_exit = True
 
 if failures:
