@@ -41,6 +41,9 @@ _ADMIN_ONLY_PATHS = {
     "/api/devices/{did}/routes", "/api/devices/{did}/routes/delete",
     "/api/devices/{did}/policy-routes", "/api/devices/{did}/bgp",
     "/api/routes/apply", "/api/routes/delete",
+    "/api/desired/profiles",
+    "/api/desired/diff",
+    "/api/desired/apply",
     # Explicitly categorized 2026-11-05 (audit info finding): every mutating
     # route is now listed here OR in _OBSERVER_OK_POST — token_guard's
     # deny-by-default still protects, but an explicit list is auditable and

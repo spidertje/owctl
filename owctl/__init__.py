@@ -751,7 +751,183 @@ dyndns_read = _routesmod.dyndns_read
 dyndns_create = _routesmod.dyndns_create
 dyndns_delete = _routesmod.dyndns_delete
 dyndns_force = _routesmod.dyndns_force
-# ── static mount ──
+# Desired state engine re-exports
+_desiredmod = _owctl_il.import_module('owctl.desired')
+# Make desired functions available at package level
+parse_uci_flat = _desiredmod.parse_uci_flat
+compute_diff = _desiredmod.compute_diff
+validate_item = _desiredmod.validate_item
+build_desired_cmds = _desiredmod.build_desired_cmds
+read_uci_config = _desiredmod.read_uci_config
+apply_desired = _desiredmod.apply_desired# Desired state endpoints
+@app.get("/api/desired/profiles")
+def list_desired_profiles():
+    rows = execute(
+        "SELECT id, name, note, created_at FROM desired_profiles ORDER BY name"
+    )
+    profiles = []
+    for r in rows:
+        items = execute(
+            "SELECT config, section, option, value FROM desired_items WHERE profile_id=? ORDER BY config, section, option",
+            (r["id"],)
+        )
+        profiles.append({
+            "id": r["id"],
+            "name": r["name"],
+            "note": r["note"],
+            "created_at": r["created_at"],
+            "items": [{"config": i["config"], "section": i["section"], "option": i["option"], "value": i["value"]} for i in items],
+        })
+    return {"profiles": profiles}
+
+@app.post("/api/desired/profiles")
+async def create_desired_profile(request: Request):
+    d = await request.json()
+    name = (d.get("name") or "").strip()
+    note = (d.get("note") or "").strip()
+    items = d.get("items") or []
+    if not name:
+        raise HTTPException(400, "name required")
+    for item in items:
+        validate_item(
+            item.get("config", ""),
+            item.get("section", ""),
+            item.get("option", ""),
+            item.get("value", "")
+        )
+    execute(
+        "INSERT INTO desired_profiles(id, name, note, created_at) "
+        "VALUES (nextval('desired_profiles_id_seq'::regclass), ?, ?, ?) "
+        "ON CONFLICT(name) DO UPDATE note=excluded.note",
+        (name, note, now()),
+    )
+    prof = q("SELECT id FROM desired_profiles WHERE name=?", (name,))[0]
+    prof_id = prof["id"]
+    execute("DELETE FROM desired_items WHERE profile_id=?", (prof_id,))
+    for item in items:
+        execute(
+            "INSERT INTO desired_items(profile_id, config, section, option, value) "
+            "VALUES(?,?,?,?,?)",
+            (prof_id, item["config"], item["section"], item["option"], item["value"]),
+        )
+    return {"id": prof_id, "name": name, "note": note, "items": items}
+
+@app.delete("/api/desired/profiles/{pid}")
+def delete_desired_profile(pid: int):
+    execute("DELETE FROM desired_items WHERE profile_id=?", (pid,))
+    execute("DELETE FROM desired_profiles WHERE id=?", (pid,))
+    return {"ok": True}
+
+@app.post("/api/desired/diff")
+async def desired_diff(request: Request):
+    d = await request.json()
+    profile_id = d.get("profile_id")
+    device_ids = d.get("device_ids")
+    if profile_id is None:
+        raise HTTPException(400, "profile_id required")
+    prof_items = execute(
+        "SELECT config, section, option, value FROM desired_items WHERE profile_id=?",
+        (profile_id,)
+    )
+    item_list = [
+        {"config": i["config"], "section": i["section"], "option": i["option"], "desired": i["value"]}
+        for i in prof_items
+    ]
+    if device_ids is None:
+        dev_rows = q("SELECT id, host, access FROM devices ORDER BY id")
+        device_ids = [r["id"] for r in dev_rows]
+    results = []
+    for did in device_ids:
+        cur = q("SELECT * FROM devices WHERE id=?", (did,))
+        if not cur:
+            results.append({"device": "?", "ok": False, "error": "unknown device"})
+            continue
+        dev = cur[0]
+        if dev["access"] != "ssh":
+            results.append({"device": dev["name"], "ok": False, "error": "SSH access required"})
+            continue
+        seen_configs = set()
+        device_diffs = []
+        for item in item_list:
+            cfg = item["config"]
+            if cfg in seen_configs:
+                continue
+            seen_configs.add(cfg)
+            read_result = read_uci_config(dev, cfg)
+            if "error" in read_result:
+                device_diffs.append({"device": dev["name"], "error": read_result["error"]})
+                continue
+            current = parse_uci_flat(read_result)
+            diffs = compute_diff(current, [item])
+            if diffs:
+                device_diffs.extend(diffs)
+        if device_diffs:
+            results.append({"device": dev["name"], "ok": False, "diffs": device_diffs})
+        else:
+            results.append({"device": dev["name"], "ok": True, "diffs": []})
+    return {"devices": results}
+
+@app.post("/api/desired/apply")
+async def desired_apply(request: Request):
+    d = await request.json()
+    profile_id = d.get("profile_id")
+    device_ids = d.get("device_ids")
+    if profile_id is None:
+        raise HTTPException(400, "profile_id required")
+    prof_items = execute(
+        "SELECT config, section, option, value FROM desired_items WHERE profile_id=?",
+        (profile_id,)
+    )
+    item_list = [
+        {"config": i["config"], "section": i["section"], "option": i["option"], "desired": i["value"]}
+        for i in prof_items
+    ]
+    if device_ids is None:
+        dev_rows = q("SELECT id, host, access FROM devices ORDER BY id")
+        device_ids = [r["id"] for r in dev_rows]
+    ok_count = 0
+    fail_count = 0
+    results = []
+    for did in device_ids:
+        cur = q("SELECT * FROM devices WHERE id=?", (did,))
+        if not cur:
+            results.append({"device_id": did, "device": "?", "ok": False, "error": "unknown device"})
+            fail_count += 1
+            continue
+        dev = cur[0]
+        if dev["access"] != "ssh":
+            results.append({"device": dev["name"], "ok": False, "error": "SSH access required"})
+            fail_count += 1
+            continue
+        current_by_config = {}
+        for item in item_list:
+            cfg = item["config"]
+            read_result = read_uci_config(dev, cfg)
+            if "error" not in read_result:
+                current_by_config[cfg] = parse_uci_flat(read_result)
+        from owctl.desired import compute_diff as _cd
+        diffs = []
+        for item in item_list:
+            cfg = item["config"]
+            current = current_by_config.get(cfg)
+            item_diffs = _cd(current, [item])
+            diffs.extend(item_diffs)
+        if not diffs:
+            results.append({"device": dev["name"], "ok": True, "detail": "in sync"})
+            ok_count += 1
+            continue
+        drifted = [it for it in item_list if any(
+            d["config"] == it["config"] and d["section"] == it["section"] and d["option"] == it["option"]
+            for d in diffs
+        )]
+        apply_result = apply_desired(dev, drifted, apply=True)
+        if not apply_result["ok"]:
+            results.append({"device": dev["name"], "ok": False, "error": apply_result["detail"]})
+            fail_count += 1
+        else:
+            results.append({"device": dev["name"], "ok": True, "detail": apply_result["detail"]})
+            ok_count += 1
+    return {"ok_count": ok_count, "fail_count": fail_count, "results": results}# ── static mount ──
 app.mount("/static", StaticFiles(directory=os.path.join(BASE, "static")), name="static")
 # ── entrypoint ──
 
