@@ -33,6 +33,7 @@ _ADMIN_ONLY_PATHS = {
     "/api/fleet/upgrade", "/api/rebaseline/apply",
     "/api/devices/{did}/guest-wifi", "/api/devices/{did}/wifi-clone",
     "/api/dhcp/apply", "/api/dns/apply", "/api/firewall/apply",
+    "/api/wifi/steering",
     "/api/qos/apply", "/api/vlans/apply", "/api/vlans/discover",
     "/api/devices/{did}/pending-apply",
     "/api/alerts/config", "/api/bulk", "/api/digest",

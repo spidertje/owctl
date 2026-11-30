@@ -648,6 +648,14 @@ _owctl_sys.modules.pop('owctl.wifi_roam', None)
 _wifiroammod = _owctl_il.import_module('owctl.wifi_roam')
 # Re-export key functions for the package namespace
 # (parse_roam_config, build_roam_cmds, read_roam_config, parse_station_dump, read_station_map)
+# Steering (usteer) band-steering orchestration
+_owctl_sys.modules.pop('owctl.steering', None)
+_steeringmod = _owctl_il.import_module('owctl.steering')
+parse_usteer = _steeringmod.parse_usteer
+validate_option = _steeringmod.validate_option
+build_steering_cmds = _steeringmod.build_steering_cmds
+read_steering = _steeringmod.read_steering
+do_steering = _steeringmod.do_steering
 _owctl_sys.modules.pop('owctl.maintenance', None)
 _maintenancemod = _owctl_il.import_module('owctl.maintenance')
 _prune_backup_copies = _maintenancemod._prune_backup_copies
