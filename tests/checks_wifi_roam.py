@@ -274,8 +274,8 @@ dev1_str, dev2_str, dev3_str = str(dev1), str(dev2), str(dev3)
 # ap1 returns the mock result, wrapped with the endpoint's device identity
 _d1 = data["devices"].get(dev1_str) or {}
 check("GET /api/wifi/roam ap1 has data",
-      _d1.get("ifaces") == [{"section": "iface1", "ssid": "Test1", "ieee80211r": True}]
-      and _d1.get("device"), str(_d1)[:160])
+      (_d1.get("ifaces") == [{"section": "iface1", "ssid": "Test1", "ieee80211r": True}]
+       and bool(_d1.get("device"))) == True)
 # ap2 returns error dict from exception
 check("GET /api/wifi/roam ap2 has error", "error" in data["devices"].get(dev2_str, {}))
 # luci_ap is skipped
