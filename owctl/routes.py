@@ -713,6 +713,8 @@ async def wireguard_interface_upsert(request: Request):
     Body: {device_id, section, address?, port?, private_key?}
     Persists into wg_interfaces with ON CONFLICT(device_id,section) DO UPDATE
     using COALESCE so nulls never wipe known values.
+    ⚠ private_key is never stored server-side; if provided, returns 400.
+    Device-level WG key generation happens via /api/wireguard/link or /api/wireguard/link.
     """
     d = await request.json()
     device_id = d.get("device_id")
@@ -720,6 +722,8 @@ async def wireguard_interface_upsert(request: Request):
     address = d.get("address")
     port = d.get("port")
     private_key = d.get("private_key")
+    if private_key and private_key.strip():
+        raise HTTPException(400, "private keys must be generated on the device via /api/wireguard/link; they are never stored server-side")
     if not device_id or not section:
         raise HTTPException(400, "device_id and section required")
     dev = owctl.q("SELECT * FROM devices WHERE id=?", (device_id,))
@@ -755,6 +759,7 @@ async def wireguard_peer_upsert(request: Request):
     Body: {device_id, iface_section, peer_section?, public_key, allowed_ips[], endpoint?, keepalive?}
     peer_section defaults to iface_section + '_' + slug of first allowed_ip.
     Persists into wg_peers.
+    keepalive: integer 0-600 seconds; defaults to 400 if garbage supplied.
     """
     d = await request.json()
     device_id = d.get("device_id")
@@ -764,6 +769,14 @@ async def wireguard_peer_upsert(request: Request):
     allowed_ips = d.get("allowed_ips") or []
     endpoint = d.get("endpoint")
     keepalive = d.get("keepalive")
+    # Validate keepalive
+    if keepalive is not None:
+        try:
+            keepalive = int(keepalive)
+            if keepalive < 0 or keepalive > 600:
+                raise ValueError()
+        except (ValueError, TypeError):
+            raise HTTPException(400, "keepalive must be an integer 0-600")
     if not device_id or not iface_section or not pubkey or not allowed_ips:
         raise HTTPException(400, "device_id, iface_section, public_key, allowed_ips required")
     dev = owctl.q("SELECT * FROM devices WHERE id=?", (device_id,))
@@ -791,16 +804,17 @@ async def wireguard_peer_upsert(request: Request):
             raise HTTPException(400, f"invalid allowed_ips entry: {aip!r}")
     # Persist to DB
     owctl.execute(
-        """INSERT INTO wg_peers(device_id, iface_section, section, public_key, allowed_ips, endpoint, applied_at)
-           VALUES(?,?,?,?,?,?,?)
+        """INSERT INTO wg_peers(device_id, iface_section, section, public_key, allowed_ips, endpoint, keepalive, applied_at)
+           VALUES(?,?,?,?,?,?,?,?)
            ON CONFLICT(device_id, section) DO UPDATE SET
              iface_section=excluded.iface_section,
              public_key=excluded.public_key,
              allowed_ips=excluded.allowed_ips,
              endpoint=excluded.endpoint,
+             keepalive=excluded.keepalive,
              applied_at=excluded.applied_at""",
         (device_id, iface_section, peer_section, pubkey,
-         ",".join(allowed_ips), endpoint, owctl.now()))
+         ",".join(allowed_ips), endpoint, keepalive, owctl.now()))
     return {"ok": True, "device_id": device_id, "iface_section": iface_section, "peer_section": peer_section}
 
 

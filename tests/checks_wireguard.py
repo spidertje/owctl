@@ -217,13 +217,12 @@ j = r.json()
 check("GET /api/wireguard: has devices key", "devices" in j)
 check("GET /api/wireguard: test-dev in results", any(d.get("device") == "test-dev" for d in j["devices"]))
 
-# 5b. POST /api/wireguard/interface
+# 5b. POST /api/wireguard/interface (no private_key - it's never stored server-side)
 r = client.post("/api/wireguard/interface", json={
     "device_id": did2,
     "section": "wg0",
     "address": "10.9.0.1/24",
-    "port": 51820,
-    "private_key": "privkey123"
+    "port": 51820
 })
 check("POST /api/wireguard/interface: 200", r.status_code == 200)
 j = r.json()
@@ -326,6 +325,9 @@ if row:
     check("persistence: wg_peers public_key set", len(row[0]["public_key"]) == 44)
     check("persistence: wg_peers allowed_ips=10.9.0.2/32", row[0]["allowed_ips"] == "10.9.0.2/32")
     check("persistence: wg_peers endpoint=192.168.1.1:51820", row[0]["endpoint"] == "192.168.1.1:51820")
+    check("persistence: wg_peers keepalive=25", row[0]["keepalive"] == 25)
+
+# keepalive round-trip: verified above in persistence check
 
 # ──────────────────────────────────────────────────────────────────────
 # 7. Public keys in fixtures shaped as real 44-char base64 ending with =
@@ -362,6 +364,68 @@ row = owctl.q("SELECT * FROM wg_interfaces WHERE device_id=? AND section=?", (di
 check("persistence: wg_interfaces row deleted", len(row) == 0)
 
 # ──────────────────────────────────────────────────────────────────────
+
+# ──────────────────────────────────────────────────────────────────────
+# 9. Redaction unit checks (Fix A)
+# ──────────────────────────────────────────────────────────────────────
+text1 = "Error: uci set network.wg0.private_key=ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+redacted1 = owctl.wg_redact(text1)
+check("redaction: key with +/ is redacted", "[redacted]" in redacted1 and "ABC" not in redacted1)
+
+text2 = "Key: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" # 44 chars with =
+redacted2 = owctl.wg_redact(text2)
+check("redaction: 44-char key with = is redacted", "[redacted]" in redacted2 and "AAAA" not in redacted2)
+
+text3 = "Key: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==" # 44 chars with ==
+redacted3 = owctl.wg_redact(text3)
+check("redaction: 44-char key with == is redacted", "[redacted]" in redacted3 and "AAAA" not in redacted3)
+
+# ──────────────────────────────────────────────────────────────────────
+# 10. private_key -> 400 (Fix B)
+# ──────────────────────────────────────────────────────────────────────
+r = client.post("/api/wireguard/interface", json={
+    "device_id": did2,
+    "section": "wg0",
+    "private_key": "some-private-key"
+})
+check("POST /api/wireguard/interface: private_key -> 400", r.status_code == 400)
+check("POST /api/wireguard/interface: private_key error message", "private keys must be generated on the device" in r.json().get("detail", ""))
+
+# ──────────────────────────────────────────────────────────────────────
+# 11. keepalive validation (Fix B)
+# ──────────────────────────────────────────────────────────────────────
+# Test keepalive validation (garbage -> 400)
+r = client.post("/api/wireguard/peer", json={
+    "device_id": did2,
+    "iface_section": "wg0",
+    "peer_section": "wg0_peer2",
+    "public_key": "A" * 43 + "=",
+    "allowed_ips": ["10.9.0.3/32"],
+    "keepalive": "garbage"
+})
+check("POST /api/wireguard/peer: garbage keepalive -> 400", r.status_code == 400)
+
+# Test keepalive out of range -> 400
+r = client.post("/api/wireguard/peer", json={
+    "device_id": did2,
+    "iface_section": "wg0",
+    "peer_section": "wg0_peer3",
+    "public_key": "B" * 43 + "=",
+    "allowed_ips": ["10.9.0.4/32"],
+    "keepalive": 700
+})
+check("POST /api/wireguard/peer: keepalive > 600 -> 400", r.status_code == 400)
+
+r = client.post("/api/wireguard/peer", json={
+    "device_id": did2,
+    "iface_section": "wg0",
+    "peer_section": "wg0_peer4",
+    "public_key": "C" * 43 + "=",
+    "allowed_ips": ["10.9.0.5/32"],
+    "keepalive": -1
+})
+check("POST /api/wireguard/peer: keepalive < 0 -> 400", r.status_code == 400)
+
 print(f"\n=== SUMMARY ===\n{passed}/{passed+failed} checks passed")
 import sys as _s
 _s.exit(1 if failed else 0)

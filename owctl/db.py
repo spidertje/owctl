@@ -231,7 +231,11 @@ def init_db():
         execute("ALTER TABLE devices ADD COLUMN tags TEXT")
     except sqlite3.OperationalError:
         pass
-    # ---- 802.11k/v/r roaming tables ----
+    # Add keepalive column to wg_peers for persistent keepalive config.
+    try:
+        execute("ALTER TABLE wg_peers ADD COLUMN keepalive INTEGER")
+    except sqlite3.OperationalError:
+        pass
     execute("""CREATE TABLE IF NOT EXISTS network_roam(
         id INTEGER PRIMARY KEY, ssid TEXT, enable INTEGER, mobility_domain TEXT, applied_at TEXT)""")
     execute("""CREATE TABLE IF NOT EXISTS roam_devices(

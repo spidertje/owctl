@@ -255,7 +255,8 @@ def read_guest_network() -> dict:
     for row in device_rows:
         dev_id = row["device_id"]
         dev_info = {"device_id": dev_id, "name": row["name"], "role": row["role"],
-                    "wifi_iface": None, "firewall_zone_present": False, "firewall_rules": []}
+                    "wifi_iface": None, "firewall_zone_present": False, "firewall_rules": [],
+                    "step": row.get("step"), "ok": row.get("ok"), "applied_at": row.get("applied_at")}
         devices_out.append(dev_info)
 
     if spec and spec.get("vlan_id"):
