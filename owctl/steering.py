@@ -1,6 +1,7 @@
 """owctl.steering — band steering (usteer) orchestration for fleet-wide visibility."""
 import re
 from fastapi import HTTPException
+from pydantic import BaseModel
 
 import owctl
 
@@ -193,3 +194,58 @@ def do_steering(dev, enable, options, install_if_missing=True, apply=True):
     return {
         "detail": detail,
     }
+
+
+# ── fleet endpoints ──────────────────────────────────────────────────────
+
+@owctl.app.get("/api/wifi/steering")
+def steering_get():
+    """GET /api/wifi/steering — per-device usteer status across the fleet."""
+    results = []
+    for dev in owctl.q("SELECT * FROM devices ORDER BY id"):
+        if dev.get("access") != "ssh":
+            results.append({"device": dev["name"], "error": "luci-only device skipped"})
+            continue
+        try:
+            entry = owctl.read_steering(dev)
+        except Exception as e:
+            entry = {"error": str(e)}
+        entry.setdefault("device", dev["name"])
+        entry["host"] = dev["host"]
+        results.append(entry)
+    return {"devices": results}
+
+
+class _SteeringBody(BaseModel):
+    enable: bool | None = None
+    options: dict[str, str] = {}
+    device_ids: list[int] | None = None
+
+
+@owctl.app.post("/api/wifi/steering")
+def steering_post(body: _SteeringBody):
+    """POST /api/wifi/steering {enable?, options?, device_ids?} — fleet fan-out.
+
+    Per-device isolation: one device's failure never aborts the others.
+    """
+    opts = body.options or {}
+    for name in opts:
+        validate_option(name)  # 400 before any SSH work
+    devices = owctl.q("SELECT * FROM devices ORDER BY id")
+    if body.device_ids:
+        want = {str(d) for d in body.device_ids}
+        devices = [d for d in devices if str(d["id"]) in want]
+    else:
+        devices = [d for d in devices if d.get("access") == "ssh"]
+    results, ok_count, fail_count = [], 0, 0
+    for dev in devices:
+        try:
+            if dev.get("access") != "ssh":
+                raise ValueError("requires ssh access")
+            owctl.do_steering(dev, body.enable, opts, apply=True)
+            ok_count += 1
+            results.append({"device": dev["name"], "ok": True})
+        except Exception as e:
+            fail_count += 1
+            results.append({"device": dev["name"], "ok": False, "error": str(e)})
+    return {"ok_count": ok_count, "fail_count": fail_count, "results": results}

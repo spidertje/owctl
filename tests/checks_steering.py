@@ -95,10 +95,7 @@ check("no enabled: options has steering_interval", result["options"].get("steeri
 
 print("\n=== validate_option ===")
 
-def validate_option(name):
-    if not re.fullmatch(r"[A-Za-z0-9_]{1,63}", name):
-        raise HTTPException(400, f"invalid option name {name!r}")
-    return True
+validate_option = owctl.validate_option
 
 try:
     validate_option("valid_name")
@@ -111,13 +108,13 @@ try:
     validate_option("bad;name")
     check("semicolon in name rejected", False)
 except HTTPException as e:
-    check("semicolon in name rejected", "400" in str(e.detail))
+    check("semicolon in name rejected", e.status_code == 400)
 
 try:
     validate_option("")
     check("empty name rejected", False)
 except HTTPException as e:
-    check("empty name rejected", "400" in str(e.detail))
+    check("empty name rejected", e.status_code == 400)
 
 try:
     validate_option("a" * 63)
@@ -130,7 +127,7 @@ try:
     validate_option("a" * 64)
     check("64-char name rejected", False)
 except HTTPException as e:
-    check("64-char name rejected", "400" in str(e.detail))
+    check("64-char name rejected", e.status_code == 400)
 
 # ============ build_steering_cmds (pure function, tested in isolation) ============
 
