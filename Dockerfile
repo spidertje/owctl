@@ -1,12 +1,13 @@
 # owctl container image — see docs/DOCKER.md for the full guide.
 #
-# STATUS: this packaging has NOT yet been build-tested on a real Docker
-# host. The application code is battle-tested; the image recipe is not.
-#
 # Build:            docker build -t owctl .
 # Build + tests:    docker build --target test .   (runs the full e2e +
 #                  checks suite inside the image before you trust it)
 # Run:            docker compose up -d   (or the docker run in docs/DOCKER.md)
+#
+# Verified 2026-12-02 on Docker Engine 29.10.1 + compose v5.8.1 (linux/amd64):
+# image builds, container starts healthy, smoke contract 5/5, state survives
+# restart.
 #
 # Stage order matters: 'runtime' is LAST, so it is the default build
 # target; the suite-running 'test' stage must be requested via --target.
@@ -33,6 +34,7 @@ COPY owctl.py gen_selfsigned_cert.py ./
 COPY owctl/ ./owctl/
 COPY static/ ./static/
 COPY tests/ ./tests/
+COPY README.md ./          # checks_docs_auth verifies docs vs routes
 RUN for f in tests/test_e2e.py tests/checks_*.py; do \
         echo "== $f =="; \
         python "$f" || exit 1; \

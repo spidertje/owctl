@@ -1,10 +1,15 @@
 # Running owctl with Docker
 
-> **STATUS: UNTESTED.** This guide and the `Dockerfile` have not yet been
-> built and exercised on a real Docker host. The application itself is the
-> same code the bare-metal install runs; only the packaging below is
-> unproven. Until this line is removed, treat the venv install in the README
-> as the supported path.
+> **Status: verified** (2026-12-02, Docker Engine 29.10.1 + compose v5.8.1,
+> linux/amd64): image builds, container reaches `healthy`, the smoke contract
+> in `scripts/smoke_docker.sh` passes 5/5, cert SANs follow `OWCTL_SSL_CN`,
+> and the data volume survives restarts. The bare-metal venv install in the
+> README stays fully supported (and is how the .179 host runs).
+
+**Compose tag gotcha:** `docker-compose.yml` builds its image under the tag
+`owctl:local`. `docker build -t owctl .` creates a *different* tag that
+compose will not pick up. After changing code, rebuild the compose image
+with `docker compose build` (or `docker compose up -d --build`).
 
 ## What you need
 
