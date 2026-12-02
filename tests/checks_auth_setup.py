@@ -17,6 +17,7 @@ Run: .venv/bin/python tests/checks_auth_setup.py
 import os
 import re
 import sys
+import shutil
 import tempfile
 import subprocess
 
@@ -88,8 +89,11 @@ def main():
     js = extract_inline_js(html)
     jsfile = os.path.join(tempfile.mkdtemp(), "dash.js")
     open(jsfile, "w", encoding="utf-8").write(js)
-    r = subprocess.run(["node", "--check", jsfile], capture_output=True, text=True)
-    check("inline JS passes `node --check` (valid syntax)", r.returncode == 0, (r.stderr or r.stdout).strip()[:300])
+    if shutil.which("node"):
+        r = subprocess.run(["node", "--check", jsfile], capture_output=True, text=True)
+        check("inline JS passes `node --check` (valid syntax)", r.returncode == 0, (r.stderr or r.stdout).strip()[:300])
+    else:
+        print("SKIP inline JS `node --check` (node not installed here — e.g. inside the slim docker test image)")
 
     print(f"\n=== SUMMARY ===\n{sum(1 for _, ok, _ in CHECKS if ok)}/{len(CHECKS)} checks passed")
     failed = [n for n, ok, _ in CHECKS if not ok]
