@@ -1,0 +1,29 @@
+# owctl in Docker — canonical run recipe.  See docs/DOCKER.md.
+# STATUS: UNTESTED — never built/run on a real Docker host yet.
+#
+#   docker build -t owctl .
+#   docker compose up -d
+#   open https://<this-host>:8090  (first visit sets the admin password)
+
+services:
+  owctl:
+    build: .
+    image: owctl:local
+    restart: unless-stopped
+    ports:
+      - "8090:8090"
+    environment:
+      OWCTL_DATA: /data
+      # Hostname/IP your browser will use — added to the self-signed cert's
+      # SubjectAltNames. Set this or browsers will warn when they connect.
+      OWCTL_SSL_CN: "127.0.0.1,localhost,owctl"
+      # Real protection for stored device credentials (keep the key OUT of
+      # the volume; generate with the command in docs/DOCKER.md):
+      # OWCTL_CRED_KEY: "<base64-fernet-key>"
+      # Only set when owctl genuinely sits behind a reverse proxy:
+      # OWCTL_TRUST_PROXY: "1"
+    volumes:
+      - owctl-data:/data
+
+volumes:
+  owctl-data:

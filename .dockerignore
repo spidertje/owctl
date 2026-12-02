@@ -1,0 +1,18 @@
+# Never let runtime state or secrets enter the build context.
+# The Dockerfile COPYs an explicit allowlist, but this is defense in depth:
+# data/ holds the live sqlite DB, the server SSH keypair, TLS cert/key and
+# config backups — none of that may ever be baked into an image.
+.git
+.gitignore
+.venv
+venv
+__pycache__
+*.pyc
+*.egg-info
+.pytest_cache
+data
+*.pem
+*.key
+*.db
+owctl.log
+.DS_Store

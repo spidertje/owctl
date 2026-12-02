@@ -88,11 +88,36 @@ Useful env:
 
 **Credential encryption**: Set `OWCTL_CRED_KEY` to a long base64 string in the environment. Without it, owctl auto-generates a key and stores it inside the data directory, so stored device credentials are obfuscated only — a DB+datadir reader can decrypt them. For real protection, keep the env key outside the data dir.
 
+### Docker (⚠ UNTESTED)
+
+> **This path has not yet been built and run on a real Docker host.** The
+> application code is the same one the bare-metal flow runs; the packaging
+> below is offered best-effort until verified. Until this banner is removed,
+> the venv flow above is the supported install.
+
+```bash
+git clone https://github.com/spidertje/owctl.git
+cd owctl
+docker build -t owctl .          # your machine's arch (amd64/arm64/arm-v7)
+docker compose up -d             # state persists in the 'owctl-data' volume
+open https://<this-host>:8090    # first visit sets the admin password
+```
+
+Proof-before-trust: `docker build --target test .` runs the
+repo's full suite (e2e + all `checks_*.py`) inside the image and aborts on
+any failure. Verify a running install with
+`scripts/smoke_docker.sh` (see `docs/DOCKER.md`).
+
+Everything owctl persists (DB, server SSH keypair, TLS cert, backups) lives
+in one volume — back it up, or a lost volume means lost logins **and** the
+SSH key your routers trust. `docs/DOCKER.md` has the full guide (cert SANs
+via `OWCTL_SSL_CN`, `OWCTL_CRED_KEY`, networking notes, upgrades).
+
 ## Security model
 
 - **Auth is always enforced** on `/api/*` via **password login only**
   (`POST /api/auth/login`) → a 24h session token sent as
-  `Authorization: Bearer *** On first boot the dashboard shows a
+  `Authorization: Bearer <token> On first boot the dashboard shows a
   **setup screen** (no username): choose an admin password and confirm it —
   submitted to `POST /api/auth/setup`, which seeds the `admin` account and
   returns a session. `GET /api/auth/status` reports `needs_setup` so the UI
@@ -280,4 +305,4 @@ Agent workflow after boot:
 5. `PUT /api/alerts/config` to enable Email / Telegram / Pushover / Discord / Webhook channels.
 6. Auth is password-login only: `POST /api/auth/setup` on first boot sets the
    admin password and returns a 24h session token; send it as
-   `Authorization: Bearer *** on subsequent `/api/*` calls.
+   `Authorization: Bearer <token> on subsequent `/api/*` calls.
