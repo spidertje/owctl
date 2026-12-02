@@ -34,7 +34,8 @@ COPY owctl.py gen_selfsigned_cert.py ./
 COPY owctl/ ./owctl/
 COPY static/ ./static/
 COPY tests/ ./tests/
-COPY README.md ./          # checks_docs_auth verifies docs vs routes
+# checks_docs_auth verifies README claims against the routes table:
+COPY README.md ./
 RUN for f in tests/test_e2e.py tests/checks_*.py; do \
         echo "== $f =="; \
         python "$f" || exit 1; \
