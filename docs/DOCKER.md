@@ -56,8 +56,9 @@ docker run --rm -v owctl-data:/data -v "$PWD":/backup alpine \
 ## Set the cert name (common gotcha)
 
 The self-signed certificate's SubjectAltNames come from `OWCTL_SSL_CN`
-(comma-separated). The compose file ships a placeholder — set it to the
-address you actually type in the browser, e.g.:
+(comma-separated): IP literals become IP SANs, names become DNS SANs, and
+the first name is the CN. The compose file ships a placeholder — set it to
+the address you actually type in the browser, e.g.:
 
 ```yaml
 environment:

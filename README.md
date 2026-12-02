@@ -77,9 +77,11 @@ Useful env:
 - `OWCTL_RATELIMIT_MAX` / `OWCTL_RATELIMIT_WINDOW` — API rate limit
   (default 120 req / 60 s per client IP).
 - `OWCTL_ALLOW_OPEN` — set `1` to disable auth (dev/tests only).
-- `OWCTL_SSL_CN` — comma-separated SubjectAltNames for the auto-generated
-  self-signed cert (defaults include `localhost`, `owctl`, and the LAN IPs).
-  Set it when you reach owctl by a hostname, or browsers will warn.
+- `OWCTL_SSL_CN` — comma-separated identity for the auto-generated
+  self-signed cert: IP literals become IP SANs, names become DNS SANs and
+  the first name is the CN (defaults include `localhost`, `owctl`,
+  `owctl.local`, `127.0.0.1`, plus the bind IP when `OWCTL_HOST` is one).
+  Set it to the address/name you type in the browser or you get warnings.
 - `OWCTL_SSH_TRUST_ANY` — set `1` to accept ANY host key when connecting to
   devices (old behavior, breaks on re-imaged devices). Default is TOFU: the
   first key seen is pinned; a changed key fails closed with a clear error.

@@ -209,16 +209,36 @@ def _gen_selfsigned(cert_path: str, key_path: str) -> None:
 
     The SAN covers the real ways a LAN client reaches this box: 127.0.0.1, the
     configured bind host when it is a concrete IP (0.0.0.0/empty excluded), and
-    the DNS names localhost / owctl / owctl.local. Before this, the inline
-    generator produced a cert with NO SubjectAlternativeName at all (just a
-    hardcoded CN of 192.168.55.179) — modern clients ignore the CN, so any
-    verification against it failed. Replace with a CA-signed cert in production
-    by setting OWCTL_SSL_CERT/KEY (or OWCTL_SSL_CN for a custom CN)."""
+    the DNS names localhost / owctl / owctl.local. OWCTL_SSL_CN may be a single
+    name (used as CN only) or a comma-separated list — IP literals then join
+    the SAN as IP entries and names join as DNS entries (CN = first name), so
+    a docker user can pin `OWCTL_SSL_CN=192.168.55.43,owctl` without also
+    changing the bind address. Before this, the inline generator produced a
+    cert with NO SubjectAlternativeName at all (just a hardcoded CN of
+    192.168.55.179) — modern clients ignore the CN, so any verification
+    against it failed. Replace with a CA-signed cert in production by setting
+    OWCTL_SSL_CERT/KEY."""
     import gen_selfsigned_cert as gsc
     from cryptography.hazmat.primitives import serialization
 
     cn = (os.environ.get("OWCTL_SSL_CN") or "").strip() or "owctl"
     ips = ["127.0.0.1"]
+    dns = ["localhost", "owctl", "owctl.local"]
+    if "," in cn:
+        # Comma-separated identity list: route each entry to the right SAN
+        # kind instead of stuffing the whole string into the CN.
+        cn_names, cn_ips = [], []
+        for part in (p.strip() for p in cn.split(",")):
+            if not part:
+                continue
+            try:
+                ipaddress.ip_address(part)
+                cn_ips.append(part)
+            except ValueError:
+                cn_names.append(part)
+        cn = cn_names[0] if cn_names else "owctl"
+        ips += [ip for ip in cn_ips if ip not in ips]
+        dns += [d for d in cn_names if d not in dns]
     host = (os.environ.get("OWCTL_HOST") or "").strip()
     if host and host not in ("0.0.0.0", "::", "[::]"):
         try:
@@ -227,7 +247,6 @@ def _gen_selfsigned(cert_path: str, key_path: str) -> None:
                 ips.append(host)
         except ValueError:
             pass
-    dns = ["localhost", "owctl", "owctl.local"]
     key, cert = gsc.make_cert(cn=cn, days=825, ips=ips, dns=dns)
     with open(cert_path, "wb") as f:
         f.write(cert.public_bytes(serialization.Encoding.PEM))
