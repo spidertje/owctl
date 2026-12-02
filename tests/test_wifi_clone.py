@@ -29,7 +29,7 @@ wireless.default_radio0.network='lan'
 wireless.default_radio0.mode='ap'
 wireless.default_radio0.ssid='spidertje'
 wireless.default_radio0.encryption='psk2'
-wireless.default_radio0.key='REDACTED-SECRET'
+wireless.default_radio0.key='fixture-wifi-key'
 wireless.radio1=wifi-device
 wireless.radio1.type='mac80211'
 wireless.radio1.band='5g'
@@ -52,7 +52,7 @@ class TestWifiParsers(unittest.TestCase):
         self.assertIn('spidertje2-fast', ssids)
         self.assertEqual(ssids['spidertje']['band'], '2g')
         self.assertEqual(ssids['spidertje2-fast']['band'], '5g')
-        self.assertEqual(ssids['spidertje']['key'], 'REDACTED-SECRET')
+        self.assertEqual(ssids['spidertje']['key'], 'fixture-wifi-key')
 
     def test_parse_radios(self):
         radios = _parse_wifi_radios(RAW_UCI)
