@@ -69,7 +69,7 @@ check("GET /api/devices no-auth returns 401", r.status_code == 401)
 
 
 # (e) README.md mentions OWCTL_CRED_KEY (credential encryption visibility)
-with open("/opt/data/wt/fix-ops/README.md") as f:
+with open(os.path.join(owctl.BASE, "README.md")) as f:
     readme = f.read()
 check("README.md mentions OWCTL_CRED_KEY", "OWCTL_CRED_KEY" in readme)
 
