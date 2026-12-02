@@ -72,10 +72,20 @@ container.
 
 ## Protect credentials properly
 
-Without `OWCTL_CRED_KEY`, owctl auto-generates a Fernet key and stores it
-in the same volume — fine for casual snooping, not for a stolen backup.
-Generate a real key and pass it as environment (it then lives outside the
-volume):
+Device credentials are encrypted at rest with an **AES-256-GCM** key. Where
+that key comes from depends on `OWCTL_CRED_KEY`:
+
+- **Set** → the key lives in your environment, outside the volume. Best.
+- **Unset** → owctl auto-generates a key and stores it *inside the
+  database* — fine for casual snooping, not for a stolen backup.
+
+**Set it before you save any device credentials, and keep it stable.**
+Switching keys later makes every stored device credential silently
+unreadable (they decrypt to empty — you must re-enter each device's
+password; the log warning is the only clue). The same applies in reverse
+if you ever remove it.
+
+Generate a key (any 32-byte base64 value works; this generator does):
 
 ```bash
 docker run --rm python:3.13-slim python -c \

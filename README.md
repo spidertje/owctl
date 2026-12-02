@@ -84,7 +84,7 @@ Useful env:
   devices (old behavior, breaks on re-imaged devices). Default is TOFU: the
   first key seen is pinned; a changed key fails closed with a clear error.
   Only set this if you understand the MITM trade-off.
-- `OWCTL_CRED_KEY` — base64 Fernet key that encrypts device credentials at rest (see Security model below).
+- `OWCTL_CRED_KEY` — base64 key (AES-256-GCM) that encrypts device credentials at rest (see Security model below).
 
 **Credential encryption**: Set `OWCTL_CRED_KEY` to a long base64 string in the environment. Without it, owctl auto-generates a key and stores it inside the data directory, so stored device credentials are obfuscated only — a DB+datadir reader can decrypt them. For real protection, keep the env key outside the data dir.
 
@@ -127,7 +127,7 @@ via `OWCTL_SSL_CN`, `OWCTL_CRED_KEY`, networking notes, upgrades).
 - **Users**: `GET/POST /api/users`, `PUT/DELETE /api/users/{uid}`,
   `POST /api/users/me/password-change` — admin can create users with
   either role; any user can change their own password.
-- **Device credentials are redacted** and encrypted at rest (Fernet):
+- **Device credentials are redacted** and encrypted at rest (AES-256-GCM):
   `GET /api/devices` returns `has_ssh_password` / `has_luci_pass` booleans,
   never the raw passwords. Set `OWCTL_CRED_KEY` (generate:
   `python -c "from cryptography.fernet import Fernet;print(Fernet.generate_key().decode())"`)
