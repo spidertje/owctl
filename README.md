@@ -90,12 +90,14 @@ Useful env:
 
 **Credential encryption**: Set `OWCTL_CRED_KEY` to a long base64 string in the environment. Without it, owctl auto-generates a key and stores it inside the data directory, so stored device credentials are obfuscated only — a DB+datadir reader can decrypt them. For real protection, keep the env key outside the data dir.
 
-### Docker
+### Docker (experimental)
 
-> **Verified on Docker Engine 29.10.1 + compose v5.8.1 (linux/amd64):**
-> the image builds, the container starts healthy, the smoke contract passes
-> 5/5, and state survives restarts. The bare-metal venv flow below remains
-> fully supported — on the Mac mini that is still the way to run owctl.
+> **Experimental.** It was built and exercised once successfully (Docker
+> Engine 29.10.1 + compose v5.8.1, linux/amd64: image builds, container
+> starts healthy, smoke contract 5/5, state survives restarts), but it is
+> not yet the recommended install path and gets no compatibility
+> guarantees. The bare-metal venv flow below remains the supported way to
+> run owctl — including on the Mac mini, which does not use Docker.
 
 ```bash
 git clone https://github.com/spidertje/owctl.git
