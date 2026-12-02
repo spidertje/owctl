@@ -36,6 +36,8 @@ COPY static/ ./static/
 COPY tests/ ./tests/
 # checks_docs_auth verifies README claims against the routes table:
 COPY README.md ./
+# checks_ipv6.py is pytest-based; dev-only dep, only needed for the proof stage.
+RUN pip install --no-cache-dir pytest
 RUN for f in tests/test_e2e.py tests/checks_*.py; do \
         echo "== $f =="; \
         python "$f" || exit 1; \
