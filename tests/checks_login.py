@@ -62,8 +62,12 @@ def main():
     jsfile = os.path.join(tempfile.mkdtemp(), "dash.js")
     open(jsfile, "w", encoding="utf-8").write(js)
     import subprocess
-    r = subprocess.run(["node", "--check", jsfile], capture_output=True, text=True)
-    check("inline JS passes `node --check` (valid syntax)", r.returncode == 0, (r.stderr or r.stdout).strip()[:300])
+    import shutil
+    if shutil.which("node"):
+        r = subprocess.run(["node", "--check", jsfile], capture_output=True, text=True)
+        check("inline JS passes `node --check` (valid syntax)", r.returncode == 0, (r.stderr or r.stdout).strip()[:300])
+    else:
+        print("SKIP inline JS `node --check` (node not installed here — e.g. inside the slim docker test image)")
 
     # --- runtime API contract the gate depends on (password login) ---
     from starlette.testclient import TestClient
