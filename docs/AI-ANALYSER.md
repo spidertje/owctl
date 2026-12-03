@@ -1,7 +1,11 @@
 # AI log analyser — design doc
 
-Status: **design only — nothing here is implemented.** This doc exists so the
-design can be reviewed (and torn apart) before any code exists.
+Status: **Phase 1 (deterministic S1 digest) is implemented** — `owctl/analyst.py`,
+pinned by `tests/checks_analyst.py`. Phases 2–3 (the model passes) remain
+design-only. Enable with `OWCTL_AI_ENABLED=1`; push cadence
+`OWCTL_AI_SIGNAL=never|daily|weekly` (default `never`), burst threshold
+`OWCTL_AI_BURST_MIN` (default 8), retention `OWCTL_AI_DIGEST_KEEP_DAYS` /
+`OWCTL_ANALYST_SIG_KEEP_DAYS`. Read surface: `GET /api/analyst/signals`.
 
 ## 1. What this is, in one sentence
 
