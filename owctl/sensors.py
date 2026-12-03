@@ -265,15 +265,13 @@ async def sensors_bandwidth_store(request: Request):
     results, ok_count, fail_count = [], 0, 0
     stored = 0
 
-    # Parse optional request body for device scoping
+    # Parse optional request body for device scoping (search/limit are NOT
+    # store-side filters: the store fans out every client and the read-side
+    # endpoints do their own filtering — old dead locals removed 2026-12-03)
     device_ids = None
-    search = None
-    limit = None
     try:
         d = await request.json()
         device_ids = d.get("device_ids")
-        search = d.get("search")
-        limit = d.get("limit")
     except Exception:
         pass
 
