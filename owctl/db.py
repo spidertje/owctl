@@ -290,6 +290,13 @@ def init_db():
         id INTEGER PRIMARY KEY, tag TEXT UNIQUE, line TEXT, enabled INTEGER DEFAULT 1,
         note TEXT, created_at TEXT)""")
 
+    execute("""CREATE TABLE IF NOT EXISTS seen_signatures(
+        device_id INTEGER, sig TEXT, first_ts TEXT, last_ts TEXT, count INTEGER DEFAULT 1,
+        PRIMARY KEY(device_id, sig))""")
+    execute("""CREATE TABLE IF NOT EXISTS ai_digest(
+        id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, source TEXT, device_id INTEGER,
+        device_name TEXT, kind TEXT, sig TEXT, message TEXT, count INTEGER, meta TEXT)""")
+
 
 def log_action(device, action, detail='', ok=None, error=''):
     """Insert an audit-log row for a mutating operation. Never raises — logging

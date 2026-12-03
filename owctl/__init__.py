@@ -546,6 +546,17 @@ digest_schedule = _digestmod.digest_schedule
 digest_should_fire = _digestmod.digest_should_fire
 send_digest = _digestmod.send_digest
 _DIGEST_CADENCES = _digestmod._DIGEST_CADENCES
+_owctl_sys.modules.pop('owctl.analyst', None)
+_analystmod = _owctl_il.import_module('owctl.analyst')
+analyst_enabled = _analystmod.analyst_enabled
+analyst_cycle = _analystmod.analyst_cycle
+analyst_signal_schedule = _analystmod.analyst_signal_schedule
+build_signal_digest = _analystmod.build_signal_digest
+send_signal_digest = _analystmod.send_signal_digest
+analyst_signal_tick = _analystmod.analyst_signal_tick
+normalize_sig = _analystmod.normalize_sig
+offline_burst = _analystmod.offline_burst
+zscore = _analystmod.zscore
 _owctl_sys.modules.pop('owctl.sweep', None)
 _sweepmod = _owctl_il.import_module('owctl.sweep')
 parse_spec = _sweepmod.parse_spec

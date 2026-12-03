@@ -508,7 +508,7 @@ _DEVICE_SCOPED_TABLES = (
     "owctl_actions", "dhcp", "dns", "dyndns", "qos", "fw_rules",
     "device_status", "pending_applies", "vlans_devices", "routes_devices",
     "roam_devices", "wg_interfaces", "wg_peers", "guest_devices",
-    "bandwidth_samples", "device_logs")
+    "bandwidth_samples", "device_logs", "ai_digest", "seen_signatures")
 
 
 @owctl.app.delete("/api/devices/{did}")

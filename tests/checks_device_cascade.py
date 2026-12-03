@@ -62,6 +62,10 @@ seeds = [
     ("guest_devices", "INSERT INTO guest_devices(device_id,role,step,ok,applied_at) VALUES(?,?,?,?,?)", (did, "ap", "vlan", 1, owctl.now())),
     ("bandwidth_samples", "INSERT INTO bandwidth_samples(device_id,ts,key,bytes_total,packets) VALUES(?,?,?,?,?)", (did, owctl.now(), "aa:bb:cc:dd:ee:ff", 10, 1)),
     ("device_logs", "INSERT INTO device_logs(device_id,ts,msg) VALUES(?,?,?)", (did, owctl.now(), "ck log")),
+    ("ai_digest", "INSERT INTO ai_digest(ts,source,device_id,device_name,kind,sig,message,count,meta) VALUES(?,?,?,?,?,?,?,?,?)",
+     (owctl.now(), "analyst", did, "cascade-ck", "new_signature", "sig-ck", "ck signal", 1, "{}")),
+    ("seen_signatures", "INSERT INTO seen_signatures(device_id,sig,first_ts,last_ts,count) VALUES(?,?,?,?,?)",
+     (did, "sig-ck", owctl.now(), owctl.now(), 1)),
 ]
 seeded = []
 for table, ins, params in seeds:

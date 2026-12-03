@@ -71,7 +71,13 @@ def _scheduler():
                 except Exception as e2:
                     logger.warning("audit: %s offline bookkeeping failed: %s", dev.get("name"), e2)
         logger.info("scheduler cycle %d: audit done — %d online, %d offline", cycle, online, offline)
-        # 4) sleep until the next cycle, measured from the CYCLE START
+        # 4) analyst S1 pass (docs/AI-ANALYSER.md). Guarded like everything
+        #    else here: a digest bug must never kill the daemon thread.
+        try:
+            owctl.analyst_signal_tick()
+        except Exception as e:
+            logger.warning("scheduler cycle %d: analyst pass failed: %s", cycle, e)
+        # 5) sleep until the next cycle, measured from the CYCLE START
         #    (monotonic): a slow audit pass shortens the sleep instead of
         #    stretching the interval, so the configured audit_interval_min
         #    stays accurate regardless of fleet size (the old `slept += 5`

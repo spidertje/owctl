@@ -133,6 +133,11 @@ def _prune_retention():
         # backups: keep 90 days of rows only; NEVER auto-delete backup FILES on disk
         # (file retention is separate in _prune_backup_copies)
         pruned["backups"] = keep("backups", "OWCTL_BACKUP_KEEP_DAYS", 90)
+        # analyst (docs/AI-ANALYSER.md): digest rows age on ts; signature
+        # bookkeeping ages on last_ts (a signature goes stale once unseen).
+        pruned["ai_digest"] = keep("ai_digest", "OWCTL_AI_DIGEST_KEEP_DAYS", 30)
+        pruned["seen_signatures"] = keep("seen_signatures", "OWCTL_ANALYST_SIG_KEEP_DAYS",
+                                         90, ts_col="last_ts")
         # sessions: purge tokens past their exp (before this, sessions were
         # revoked only on logout/password-change — abandoned tokens lingered).
         # Logged separately: this is a purge count, not a keep-days entry.
