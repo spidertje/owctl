@@ -91,6 +91,15 @@ check("pending-apply-btn passes this", 'onclick="applyAllPending(this)"' in html
 check("pending panel Apply all passes this", 'onclick="applyAllPending(this)' in html)
 check("gnApply button passes this", 'onclick="gnApply(this)"' in html)
 
+# 5. Sink context (blind spot closed 2026-12-03: validating esc() alone never
+#    checked WHERE it is applied). Every b-/dot- CSS-class interpolation and
+#    every status/severity text node must be sanitized at the sink.
+raw_class = re.findall(r"(?:b-|dot-)\$\{(?!tok\()[^}]+\}", html)
+check("no raw class-token interpolation (b-/dot- sites)", not raw_class, str(raw_class[:3]))
+check("tok() class-token helper exists", "const tok=s=>" in html)
+bad_text = re.findall(r">\$\{(gw\.status|d\.status|a\.severity|h\.severity|l\.severity)\}<", html)
+check("status/severity text nodes wrapped in esc()", not bad_text, str(bad_text[:3]))
+
 print(f"\n=== SUMMARY ===\n{passed}/{passed+failed} checks passed")
 print("ALL DASHBOARD XSS CHECKS PASSED" if failed == 0 else "SOME CHECKS FAILED")
 sys.exit(1 if failed else 0)

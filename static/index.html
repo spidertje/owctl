@@ -233,6 +233,7 @@ pre{background:#0b111e;border:1px solid var(--line);border-radius:8px;padding:10
 <script>
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"'`]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;','`':'&#96;'}[c]));
+const tok=s=>String(s??'').replace(/[^A-Za-z0-9_-]/g,''); // safe CSS class token (b-/dot- classes)
 let TOKEN=localStorage.getItem('owctl_session')||'';
 let ROLE=localStorage.getItem('owctl_role')||'';
 async function api(path,opts={}){
@@ -361,7 +362,7 @@ async function renderNetwork() {
       ${gw ? `
         <div class="kv"><span>Name</span><strong>${esc(gw.name)}</strong></div>
         <div class="kv"><span>Host</span><span>${esc(gw.host)}</span></div>
-        <div class="kv"><span>Status</span><span class="badge b-${gw.status}">${gw.status}</span></div>
+        <div class="kv"><span>Status</span><span class="badge b-${tok(gw.status)}">${esc(gw.status)}</span></div>
         <div class="kv"><span>Version</span><span class="small">${esc((gw.firmware_info&&gw.firmware_info.description)||gw.firmware||'—')}</span></div>
         <div class="kv"><span>Architecture</span><span class="small">${esc((gw.firmware_info&&gw.firmware_info.arch)||'—')}</span></div>
         <div class="kv"><span>HW target</span><span class="small">${esc((gw.firmware_info&&gw.firmware_info.target)||'—')}</span></div>
@@ -376,7 +377,7 @@ async function renderNetwork() {
       <div class="kv"><span>Clients</span><span>${net.totals.clients || 0}</span></div>
       <div class="kv"><span>Traffic</span><span>RX ${net.totals.rx_mbps.toFixed(1)} Mbps / TX ${net.totals.tx_mbps.toFixed(1)} Mbps</span></div>
       <div class="row" style="margin-top:8px">
-        ${Object.entries(net.totals.findings).filter(([_,v])=>v>0).map(([k,v])=>`<span class="badge b-${k}" style="margin-right:4px">${v} ${k}</span>`).join('')}
+        ${Object.entries(net.totals.findings).filter(([_,v])=>v>0).map(([k,v])=>`<span class="badge b-${tok(k)}" style="margin-right:4px">${v} ${esc(k)}</span>`).join('')}
       </div>
     </div>`;
     html += `</div>`;
@@ -391,7 +392,7 @@ async function renderNetwork() {
             <td><strong>${esc(d.name)}</strong>${net.gateway && net.gateway.id === d.id ? ' <span class="pill">(Gateway)</span>' : ''}</td>
             <td class="small">${esc(d.host)}</td>
             <td class="small">${esc(d.role)}</td>
-            <td><span class="badge b-${d.status}">${d.status}</span></td>
+            <td><span class="badge b-${tok(d.status)}">${esc(d.status)}</span></td>
             <td>${d.clients ?? '—'}</td>
             <td class="small">${fmtUptime(d.uptime_s)}</td>
             <td onclick="event.stopPropagation()">
@@ -1119,7 +1120,7 @@ async function renderDevices(){
   if(!devs.length)html+=`<p class="muted">No devices yet. Add one manually, or run a <button class="act" onclick="goSweep()">LAN sweep</button>.</p>`;
   html+=`<div id="dev-grid" class="grid">`;
   for(const d of devs){
-    const badge=`<span class="badge b-${d.status}">${d.status}</span>`;
+    const badge=`<span class="badge b-${tok(d.status)}">${esc(d.status)}</span>`;
     const hs=d.health_score!=null?`<span class="badge ${d.health_score>=80?'b-online':d.health_score>=50?'b-MEDIUM':'b-CRITICAL'}" style="margin-left:6px">${d.health_score}</span>`:'';
     const tags=d.tags?`<span style="color:var(--mut);font-size:11px;margin-left:8px">#${esc(d.tags)}</span>`:'';
     html+=`<div class="card dev-card" data-id="${d.id}" data-name="${esc(d.name)}" data-host="${esc(d.host)}">
@@ -1127,7 +1128,7 @@ async function renderDevices(){
         <input type="checkbox" class="bulk-cb" data-id="${d.id}" onchange="updateBulkBtn()">
         <span class="small muted">${esc(d.host)}</span>
       </div>
-      <h3><span class="dot dot-${d.status||'unknown'}" title="${esc(d.status||'unknown')}"></span>${esc(d.name)} <span>${badge}${hs}${tags}</span></h3>
+      <h3><span class="dot dot-${tok(d.status||'unknown')}" title="${esc(d.status||'unknown')}"></span>${esc(d.name)} <span>${badge}${hs}${tags}</span></h3>
       <div class="kv"><span>Last checked</span><span class="small">${esc(d.last_checked||'never')}</span></div>
       <div id="devinfo-${d.id}"></div>
       <div class="row fsec">
@@ -1847,7 +1848,7 @@ async function renderThreats(){
   if(!act.length)html+=`<p class="muted">No active findings. Run a device check or wait for the scheduler.</p>`;
   for(const a of act){
     html+=`<div class="finding ${a.severity}"><div class="row" style="justify-content:space-between">
-      <span class="badge b-${a.severity}">${a.severity}</span><strong>${esc(a.device_name)} (${esc(a.device_id)})</strong></div>
+      <span class="badge b-${tok(a.severity)}">${esc(a.severity)}</span><strong>${esc(a.device_name)} (${esc(a.device_id)})</strong></div>
       <div style="margin:4px 0">${esc(a.message)}${a.detail?`<div class="small muted">${esc(a.detail)}</div>`:''}</div>
       ${a.rec?`<div class="small">→ ${esc(a.rec)}</div>`:''}
       <div class="row fsec"><button class="act" onclick="ack(${a.device_id},'${esc(a.rule_id)}')">Acknowledge</button>
@@ -1856,7 +1857,7 @@ async function renderThreats(){
   const hist=(f.history||[]).slice(0,50);
   if(hist.length){
     html+=`<h3>History</h3><table><tr><th>Time</th><th>Device</th><th>Severity</th><th>Finding</th></tr>`+
-      hist.map(h=>`<tr><td class="small">${esc(h.ts)}</td><td>${esc(h.device_name)}</td><td><span class="badge b-${h.severity}">${h.severity}</span></td><td>${esc(h.message)}</td></tr>`).join('')+`</table>`;
+      hist.map(h=>`<tr><td class="small">${esc(h.ts)}</td><td>${esc(h.device_name)}</td><td><span class="badge b-${tok(h.severity)}">${esc(h.severity)}</span></td><td>${esc(h.message)}</td></tr>`).join('')+`</table>`;
   }
   el.innerHTML=html;
 }
@@ -2017,7 +2018,7 @@ async function renderAlerts(){
   (async()=>{const log=await api('/alerts/log');
     document.getElementById('al-log').innerHTML=log.length?
       `<table><tr><th>Time</th><th>Device</th><th>Severity</th><th>Message</th><th>Channels</th></tr>`+
-      log.map(l=>`<tr><td class="small">${esc(l.ts)}</td><td>${esc(l.device)}</td><td><span class="badge b-${l.severity}">${l.severity}</span></td><td>${esc(l.message)}</td><td class="small">${esc(l.channels)}</td></tr>`).join('')+`</table>`
+      log.map(l=>`<tr><td class="small">${esc(l.ts)}</td><td>${esc(l.device)}</td><td><span class="badge b-${tok(l.severity)}">${esc(l.severity)}</span></td><td>${esc(l.message)}</td><td class="small">${esc(l.channels)}</td></tr>`).join('')+`</table>`
       :'<p class="muted">No alerts logged yet.</p>'})();
 }
 
@@ -3088,7 +3089,7 @@ async function renderWifi(target){
     html+=`<div class="grid">`;
     for(const d of wifi_devs){
       html+=`<div class="card">
-        <h3>${esc(d.name)} <span class="badge b-${d.status}">${d.status}</span></h3>
+        <h3>${esc(d.name)} <span class="badge b-${tok(d.status)}">${esc(d.status)}</span></h3>
         <div class="kv"><span>Host</span><span>${esc(d.host)}</span></div>
         <div id="wifi-config-${d.id}"><p class="small muted">Loading…</p></div>`;
       if(NET_ADVANCED){
