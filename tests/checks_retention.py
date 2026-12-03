@@ -97,5 +97,15 @@ check("bandwidth_samples: fresh kept", count("bandwidth_samples", "ts=? AND key=
 check("device_logs: old pruned", count("device_logs", "msg='old-log'") == 0)
 check("device_logs: fresh kept", count("device_logs", "msg='fresh-log'") == 1)
 
+# sessions TTL janitor: expired token purged, live token untouched
+import time as _t
+owctl.execute("INSERT INTO sessions(token, user_id, created, exp) VALUES(?,?,?,?)",
+              ("tok-expired", 1, _t.time() - 200000, _t.time() - 1000))
+owctl.execute("INSERT INTO sessions(token, user_id, created, exp) VALUES(?,?,?,?)",
+              ("tok-live", 1, _t.time(), _t.time() + 86400))
+owctl._prune_retention()
+check("sessions: expired token purged", count("sessions", "token='tok-expired'") == 0)
+check("sessions: live token kept", count("sessions", "token='tok-live'") == 1)
+
 print(f"\n=== SUMMARY ===\n{PASS}/{PASS + FAIL} checks passed")
 sys.exit(0 if FAIL == 0 else 1)

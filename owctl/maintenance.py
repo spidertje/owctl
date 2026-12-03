@@ -133,6 +133,16 @@ def _prune_retention():
         # backups: keep 90 days of rows only; NEVER auto-delete backup FILES on disk
         # (file retention is separate in _prune_backup_copies)
         pruned["backups"] = keep("backups", "OWCTL_BACKUP_KEEP_DAYS", 90)
+        # sessions: purge tokens past their exp (before this, sessions were
+        # revoked only on logout/password-change — abandoned tokens lingered).
+        # Logged separately: this is a purge count, not a keep-days entry.
+        try:
+            n = len(owctl.q("SELECT token FROM sessions WHERE exp < ?", (time.time(),)))
+            if n:
+                owctl.execute("DELETE FROM sessions WHERE exp < ?", (time.time(),))
+                logger.info("retention: purged %d expired session(s)", n)
+        except sqlite3.OperationalError as exc:
+            logger.warning("retention prune skipped sessions: %s", exc)
         logger.info("retention prune done (keep: %s)",
                     ", ".join(f"{k} {v}d" for k, v in pruned.items()))
         return {"ok": True, "keep_days": pruned}
