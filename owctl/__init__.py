@@ -557,6 +557,12 @@ analyst_signal_tick = _analystmod.analyst_signal_tick
 normalize_sig = _analystmod.normalize_sig
 offline_burst = _analystmod.offline_burst
 zscore = _analystmod.zscore
+analyst_ai_tick = _analystmod.analyst_ai_tick
+analyst_cfg = _analystmod.analyst_cfg
+set_analyst_cfg = _analystmod.set_analyst_cfg
+analyst_cfg_public = _analystmod.analyst_cfg_public
+validate_analyst_cfg = _analystmod.validate_analyst_cfg
+validate_model_findings = _analystmod.validate_model_findings
 _owctl_sys.modules.pop('owctl.sweep', None)
 _sweepmod = _owctl_il.import_module('owctl.sweep')
 parse_spec = _sweepmod.parse_spec

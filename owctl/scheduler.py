@@ -77,6 +77,12 @@ def _scheduler():
             owctl.analyst_signal_tick()
         except Exception as e:
             logger.warning("scheduler cycle %d: analyst pass failed: %s", cycle, e)
+        # 4b) analyst S2 model pass — separate guard so an AI hiccup never
+        #     suppresses the deterministic digest.
+        try:
+            owctl.analyst_ai_tick()
+        except Exception as e:
+            logger.warning("scheduler cycle %d: analyst AI pass failed: %s", cycle, e)
         # 5) sleep until the next cycle, measured from the CYCLE START
         #    (monotonic): a slow audit pass shortens the sleep instead of
         #    stretching the interval, so the configured audit_interval_min

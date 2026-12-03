@@ -296,6 +296,11 @@ def init_db():
     execute("""CREATE TABLE IF NOT EXISTS ai_digest(
         id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, source TEXT, device_id INTEGER,
         device_name TEXT, kind TEXT, sig TEXT, message TEXT, count INTEGER, meta TEXT)""")
+    execute("""CREATE TABLE IF NOT EXISTS ai_findings(
+        id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, device_id INTEGER,
+        device_name TEXT DEFAULT '', severity TEXT, title TEXT, body TEXT DEFAULT '',
+        evidence TEXT DEFAULT '[]', confidence REAL DEFAULT 0, model TEXT DEFAULT '',
+        dedup_key TEXT DEFAULT '', verdict TEXT DEFAULT 'open')""")
 
 
 def log_action(device, action, detail='', ok=None, error=''):

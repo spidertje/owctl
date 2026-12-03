@@ -285,17 +285,9 @@ def build_signal_digest() -> str:
     return "\n".join(lines)
 
 
-def send_signal_digest() -> dict:
-    """Push build_signal_digest() over configured channels (ntfy, telegram,
-    webhook, discord, pushover — same URL shapes as alerting.fire_alert).
-    Logged to alert_log like any alert so retention/dedup apply."""
-    text = build_signal_digest()
-    if not text:
-        return {"sent": False, "reason": "no signals"}
-    log_id = owctl.execute(
-        "INSERT INTO alert_log(ts, device, severity, rule_id, message, channels) "
-        "VALUES(?,?,?,?,?,?)",
-        (owctl.now(), "fleet", "INFO", "analyst-digest", text[:400], ""))
+def push_text(text: str) -> list:
+    """Send plain text over every enabled alert channel (same URL shapes as
+    alerting.fire_alert). Returns the per-channel outcome list."""
     cfg = owctl.get_alert_cfg()
     ch = cfg.get("channels") or {}
     used = []
@@ -347,6 +339,21 @@ def send_signal_digest() -> dict:
             used.append("pushover")
     except Exception as e:
         used.append(f"pushover failed: {e}")
+    return used
+
+
+def send_signal_digest() -> dict:
+    """Push build_signal_digest() over configured channels (ntfy, telegram,
+    webhook, discord, pushover — same URL shapes as alerting.fire_alert).
+    Logged to alert_log like any alert so retention/dedup apply."""
+    text = build_signal_digest()
+    if not text:
+        return {"sent": False, "reason": "no signals"}
+    log_id = owctl.execute(
+        "INSERT INTO alert_log(ts, device, severity, rule_id, message, channels) "
+        "VALUES(?,?,?,?,?,?)",
+        (owctl.now(), "fleet", "INFO", "analyst-digest", text[:400], ""))
+    used = push_text(text)
     owctl.execute("UPDATE alert_log SET channels=? WHERE id=?", (",".join(used), log_id))
     return {"sent": bool(used), "channels": used}
 
@@ -381,3 +388,379 @@ def api_analyst_signals(request: Request, limit: int = 50):
                    "FROM ai_digest ORDER BY ts DESC LIMIT ?", (limit,))
     return {"signals": rows, "enabled": analyst_enabled(),
             "schedule": analyst_signal_schedule()}
+
+
+# ── Phase 2: the model pass (docs/AI-ANALYSER.md stage S2) ────────────────
+#
+# User-editable model settings live in the settings table under key
+# `analyst_cfg` (dashboard: Settings -> AI analyst); env vars are only the
+# operator's hard floor: OWCTL_AI_ENABLED still gates ALL analyst activity and
+# OWCTL_AI_ALLOW_CLOUD=1 is the only way to point owctl at a non-LAN endpoint.
+# API keys are accepted by PUT but never echoed back by any GET.
+
+import ipaddress
+import socket
+import urllib.error
+import urllib.parse
+import urllib.request
+
+ANALYST_CFG_KEY = "analyst_cfg"
+_DEFAULT_CFG = {
+    "enabled": True,               # ANDed with the OWCTL_AI_ENABLED env floor
+    "base_url": "",                # e.g. http://192.168.55.43:3001/v1
+    "model_fast": "",
+    "model_deep": "",
+    "pass_schedule": "never",      # never|daily|weekly — model pass cadence
+    "budget_tokens_day": 200000,   # hard daily token budget for all passes
+    "min_alert_confidence": 0.7,   # HIGH/CRITICAL findings push at >= this
+}
+SEVERITIES = ("INFO", "LOW", "MEDIUM", "HIGH", "CRITICAL")
+
+
+def analyst_cfg() -> dict:
+    cfg = dict(_DEFAULT_CFG)
+    cfg["api_key"] = ""
+    raw = owctl.get_setting(ANALYST_CFG_KEY, "") or ""
+    if raw:
+        try:
+            d = json.loads(raw)
+            if isinstance(d, dict):
+                for k in list(_DEFAULT_CFG) + ["api_key"]:
+                    if k in d:
+                        cfg[k] = d[k]
+        except ValueError:
+            pass
+    return cfg
+
+
+def _private_host(host: str) -> bool:
+    """True iff every address host resolves to is private/loopback/link-local.
+    Unresolvable hosts are refused (fail closed)."""
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except OSError:
+        return False
+    if not infos:
+        return False
+    for info in infos:
+        try:
+            ip = ipaddress.ip_address(info[4][0])
+        except ValueError:
+            return False
+        if not (ip.is_private or ip.is_loopback or ip.is_link_local):
+            return False
+    return True
+
+
+def validate_analyst_cfg(d: dict) -> dict:
+    """Return a clean config dict or raise ValueError. The LAN-only base_url
+    rule is the privacy pin from the design doc — a dashboard PUT can never
+    point owctl's log traffic at a public endpoint."""
+    if not isinstance(d, dict):
+        raise ValueError("config must be a JSON object")
+    out = dict(_DEFAULT_CFG)
+    out["api_key"] = ""
+    for k in _DEFAULT_CFG:
+        if k in d:
+            out[k] = d[k]
+    if isinstance(d.get("api_key"), str) and d["api_key"].strip():
+        out["api_key"] = d["api_key"].strip()
+    url = str(out.get("base_url") or "").strip().rstrip("/")
+    if url:
+        if not url.startswith(("http://", "https://")):
+            raise ValueError("base_url must start with http:// or https://")
+        host = urllib.parse.urlparse(url).hostname or ""
+        if not host:
+            raise ValueError("base_url has no host")
+        if (os.environ.get("OWCTL_AI_ALLOW_CLOUD") or "0").strip() != "1" \
+                and not _private_host(host):
+            raise ValueError("base_url must resolve to a private/LAN address "
+                             "(set OWCTL_AI_ALLOW_CLOUD=1 to override)")
+    out["base_url"] = url
+    out["model_fast"] = str(out.get("model_fast") or "").strip()[:100]
+    out["model_deep"] = str(out.get("model_deep") or "").strip()[:100]
+    if out["pass_schedule"] not in ("never", "daily", "weekly"):
+        raise ValueError("pass_schedule must be never|daily|weekly")
+    try:
+        out["budget_tokens_day"] = max(1000, min(int(out["budget_tokens_day"]), 2_000_000))
+    except (TypeError, ValueError):
+        out["budget_tokens_day"] = _DEFAULT_CFG["budget_tokens_day"]
+    try:
+        out["min_alert_confidence"] = max(0.0, min(float(out["min_alert_confidence"]), 1.0))
+    except (TypeError, ValueError):
+        out["min_alert_confidence"] = _DEFAULT_CFG["min_alert_confidence"]
+    out["enabled"] = bool(out.get("enabled", True))
+    return out
+
+
+def set_analyst_cfg(d: dict) -> dict:
+    new = validate_analyst_cfg(d)
+    if not new["api_key"]:
+        # empty key in a PUT means 'keep the stored one' (the UI never sees it)
+        new["api_key"] = analyst_cfg().get("api_key", "")
+    owctl.set_setting(ANALYST_CFG_KEY, json.dumps(new))
+    return new
+
+
+def analyst_cfg_public() -> dict:
+    cfg = analyst_cfg()
+    pub = {k: v for k, v in cfg.items() if k != "api_key"}
+    pub["api_key_set"] = bool(cfg.get("api_key"))
+    return pub
+
+
+# -- token budget meter (per calendar day, settings-table counter) ---------
+
+def _tokens_key() -> str:
+    return "analyst_tokens_" + datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+
+def tokens_used_today() -> int:
+    try:
+        return int(owctl.get_setting(_tokens_key(), "0") or "0")
+    except ValueError:
+        return 0
+
+
+def _tokens_add(n: int):
+    owctl.set_setting(_tokens_key(), str(tokens_used_today() + max(0, int(n))))
+
+
+# -- model transport (stdlib only; OpenAI-compatible chat completions) -----
+
+def model_chat(cfg: dict, model: str, messages: list, max_tokens: int = 1200,
+               timeout: int = 90) -> dict:
+    """One chat completion with a single retry. 4xx (auth/schema) never
+    retries. Returns {ok, content, usage} or {ok: False, error}."""
+    body = json.dumps({"model": model, "messages": messages, "temperature": 0.0,
+                       "max_tokens": max_tokens, "stream": False}).encode()
+    url = str(cfg.get("base_url", "")).rstrip("/") + "/chat/completions"
+    last_err = "unknown error"
+    for attempt in (1, 2):
+        try:
+            req = urllib.request.Request(url, data=body)
+            req.add_header("Content-Type", "application/json")
+            if cfg.get("api_key"):
+                req.add_header("Authorization", "Bearer " + cfg["api_key"])
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                data = json.loads(resp.read().decode(errors="replace"))
+            choices = data.get("choices") or []
+            if not choices:
+                return {"ok": False, "error": "model returned no choices"}
+            content = ((choices[0].get("message") or {}).get("content")) or ""
+            usage = int((data.get("usage") or {}).get("total_tokens") or 0)
+            return {"ok": True, "content": content, "usage": usage}
+        except urllib.error.HTTPError as e:
+            last_err = f"model HTTP {e.code}"
+            if 400 <= e.code < 500:
+                break
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
+            last_err = f"model transport: {e}"
+        time.sleep(1)
+    return {"ok": False, "error": last_err}
+
+
+def _extract_json(text: str):
+    s = str(text or "")
+    a, b = s.find("{"), s.rfind("}")
+    if a < 0 or b <= a:
+        return None
+    try:
+        return json.loads(s[a:b + 1])
+    except ValueError:
+        return None
+
+
+# -- the citation gate (pure, pin-tested) ----------------------------------
+
+def validate_model_findings(payload, valid_ids, max_findings: int = 5):
+    """Model output is untrusted. A finding is kept ONLY if it is complete
+    AND every evidence id resolves to a digest row from THIS pass window —
+    a non-cited finding is discarded, never downgraded. Returns (kept, dropped)."""
+    kept, dropped = [], 0
+    if not isinstance(payload, dict) or not isinstance(payload.get("findings"), list):
+        return kept, 0
+    for f in payload["findings"]:
+        if not isinstance(f, dict):
+            dropped += 1
+            continue
+        sev = str(f.get("severity", "")).upper()
+        title = str(f.get("title", "")).strip()[:160]
+        body = str(f.get("body", "")).strip()[:600]
+        try:
+            conf = float(f.get("confidence"))  # missing/None/garbage -> TypeError/ValueError
+        except (TypeError, ValueError):
+            conf = -1.0
+        ev = f.get("evidence")
+        if (sev not in SEVERITIES or not title or conf < 0.0
+                or not isinstance(ev, list) or not ev
+                or not all(isinstance(e, int) and e in valid_ids for e in ev)):
+            dropped += 1
+            continue
+        if len(kept) >= max_findings:
+            dropped += 1
+            continue
+        kept.append({"severity": sev, "title": title, "body": body,
+                     "confidence": min(conf, 1.0), "evidence": ev})
+    return kept, dropped
+
+
+_SYS_PROMPT = (
+    "You are the analyst for a home/SMB OpenWrt fleet (owctl). You receive "
+    "detected signals as JSON: [{id, device, kind, text}]. Reply with ONLY a "
+    'JSON object: {"findings":[{"title":"...","body":"...","severity":'
+    '"INFO|LOW|MEDIUM|HIGH|CRITICAL","confidence":0.0,"evidence":[<ids>]}]}. '
+    "Rules: at most 5 findings; every finding MUST cite one or more of the "
+    "given numeric signal ids in evidence — findings without real evidence "
+    "are thrown away; do not invent facts beyond the signals; body <= 300 "
+    "chars; if nothing is worth reporting use findings=[]."
+)
+
+
+def analyst_ai_tick() -> dict:
+    """Scheduler hook for the S2 model pass. Cheap gates first; the cadence
+    slot is burned only when a model call actually ran (empty/budget skips
+    retry next cycle, same rule that fixed the digest slot bug)."""
+    logger = logging.getLogger("owctl")
+    if not analyst_enabled():
+        return {"skipped": "OWCTL_AI_ENABLED != 1"}
+    cfg = analyst_cfg()
+    if not cfg["enabled"]:
+        return {"skipped": "disabled in config"}
+    if cfg["pass_schedule"] == "never" or not cfg["base_url"] or not cfg["model_fast"]:
+        return {"skipped": "pass not configured"}
+    last = int(owctl.get_setting("analyst_ai_last_ts", "0") or "0")
+    if not owctl.digest_should_fire(cfg["pass_schedule"], last):
+        return {"skipped": "cadence"}
+    if tokens_used_today() >= cfg["budget_tokens_day"]:
+        return {"skipped": "token budget"}
+    days = 7 if cfg["pass_schedule"] == "weekly" else 1
+    cutoff = (datetime.now(timezone.utc) - _td(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+    rows = owctl.q("SELECT id, device_id, device_name, kind, message FROM ai_digest "
+                   "WHERE ts >= ? ORDER BY ts LIMIT 80", (cutoff,))
+    if not rows:
+        return {"skipped": "no signals"}
+    owctl.set_setting("analyst_ai_last_ts", str(int(time.time())))
+    evidence = [{"id": r["id"], "device": r["device_name"], "kind": r["kind"],
+                 "text": r["message"]} for r in rows]
+    res = model_chat(cfg, cfg["model_fast"], [
+        {"role": "system", "content": _SYS_PROMPT},
+        {"role": "user", "content": json.dumps(evidence)},
+    ])
+    if not res["ok"]:
+        logger.warning("analyst AI pass failed: %s", res["error"])
+        return {"error": res["error"], "signals_in": len(rows)}
+    _tokens_add(res["usage"])
+    kept, dropped = validate_model_findings(
+        _extract_json(res["content"]), {r["id"] for r in rows})
+    by_id = {r["id"]: r for r in rows}
+    now = owctl.now()
+    dedup_cut = (datetime.now(timezone.utc) - _td(days=7)).strftime("%Y-%m-%d %H:%M:%S")
+    inserted, dupes, alerted = 0, 0, 0
+    for f in kept:
+        dk = f["title"].lower()[:100]
+        if owctl.q("SELECT 1 FROM ai_findings WHERE dedup_key=? AND ts >= ? LIMIT 1",
+                   (dk, dedup_cut)):
+            dupes += 1
+            continue
+        dev_id, dev_name = None, "fleet"
+        for e in f["evidence"]:
+            r = by_id.get(e)
+            if r and r["device_id"]:
+                dev_id, dev_name = r["device_id"], r["device_name"]
+                break
+        owctl.execute(
+            "INSERT INTO ai_findings(ts,device_id,device_name,severity,title,body,"
+            "evidence,confidence,model,dedup_key) VALUES(?,?,?,?,?,?,?,?,?,?)",
+            (now, dev_id, dev_name, f["severity"], f["title"], f["body"],
+             json.dumps(f["evidence"]), f["confidence"], cfg["model_fast"], dk))
+        inserted += 1
+        if f["severity"] in ("HIGH", "CRITICAL") \
+                and f["confidence"] >= cfg["min_alert_confidence"]:
+            text = f"owctl AI [{f['severity']}] {f['title']} — {f['body']}"
+            log_id = owctl.execute(
+                "INSERT INTO alert_log(ts,device,severity,rule_id,message,channels) "
+                "VALUES(?,?,?,?,?,?)",
+                (now, dev_name, f["severity"], "analyst-ai", text[:400], ""))
+            used = push_text(text)
+            owctl.execute("UPDATE alert_log SET channels=? WHERE id=?",
+                          (",".join(used), log_id))
+            alerted += 1
+    return {"signals_in": len(rows), "kept": len(kept), "dropped": dropped,
+            "inserted": inserted, "dupes": dupes, "alerted": alerted,
+            "tokens": res["usage"]}
+
+
+# ── Phase 2 API surface ───────────────────────────────────────────────────
+
+@owctl.app.get("/api/analyst/config")
+def api_analyst_config_get(request: Request):
+    return {"config": analyst_cfg_public(),
+            "env_enabled": analyst_enabled(),
+            "env_signal_schedule": analyst_signal_schedule(),
+            "allow_cloud": (os.environ.get("OWCTL_AI_ALLOW_CLOUD") or "0").strip() == "1",
+            "tokens_today": tokens_used_today()}
+
+
+@owctl.app.put("/api/analyst/config")
+async def api_analyst_config_put(request: Request):
+    try:
+        set_analyst_cfg(await request.json())
+    except ValueError as e:
+        raise owctl.HTTPException(status_code=400, detail=str(e))
+    return {"ok": True, "config": analyst_cfg_public()}
+
+
+@owctl.app.post("/api/analyst/config/test")
+async def api_analyst_config_test(request: Request):
+    """Live probe: GET {base_url}/models — reachable + key valid?"""
+    cfg = analyst_cfg()
+    if not cfg["base_url"]:
+        raise owctl.HTTPException(status_code=400, detail="base_url is not set")
+    try:
+        req = urllib.request.Request(cfg["base_url"] + "/models")
+        if cfg.get("api_key"):
+            req.add_header("Authorization", "Bearer " + cfg["api_key"])
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            data = json.loads(resp.read().decode(errors="replace"))
+        models = [str(m.get("id", "")) for m in (data.get("data") or [])][:30]
+        return {"ok": True, "models": models}
+    except Exception as e:
+        return {"ok": False, "error": str(e)[:200]}
+
+
+@owctl.app.get("/api/analyst/findings")
+def api_analyst_findings(request: Request, limit: int = 30):
+    limit = max(1, min(int(limit or 30), 200))
+    rows = owctl.q("SELECT * FROM ai_findings ORDER BY ts DESC LIMIT ?", (limit,))
+    for r in rows:
+        try:
+            ev_ids = json.loads(r.get("evidence") or "[]")
+        except ValueError:
+            ev_ids = []
+        ev = []
+        for e in ev_ids:
+            d = owctl.q("SELECT id, ts, device_name, kind, message FROM ai_digest "
+                        "WHERE id=?", (int(e),))
+            if d:
+                ev.append(d[0])
+        r["evidence_rows"] = ev
+    return {"findings": rows}
+
+
+@owctl.app.post("/api/analyst/finding/verdict")
+async def api_analyst_verdict(request: Request):
+    """Feedback buttons: useful / noise. Feeds the precision gate later."""
+    d = await request.json()
+    try:
+        fid = int(d.get("id"))
+    except (TypeError, ValueError):
+        raise owctl.HTTPException(status_code=400, detail="id must be an int")
+    verdict = str(d.get("verdict", "")).lower()
+    if verdict not in ("open", "useful", "noise"):
+        raise owctl.HTTPException(status_code=400, detail="verdict must be open|useful|noise")
+    # NB: owctl.execute returns lastrowid, NOT rowcount — existence-checked here
+    if not owctl.q("SELECT 1 FROM ai_findings WHERE id=?", (fid,)):
+        raise owctl.HTTPException(status_code=404, detail="finding not found")
+    owctl.execute("UPDATE ai_findings SET verdict=? WHERE id=?", (verdict, fid))
+    return {"ok": True, "id": fid, "verdict": verdict}

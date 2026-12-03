@@ -37,6 +37,7 @@ _ADMIN_ONLY_PATHS = {
     "/api/qos/apply", "/api/vlans/apply", "/api/vlans/discover",
     "/api/devices/{did}/pending-apply",
     "/api/alerts/config", "/api/bulk", "/api/digest",
+    "/api/analyst/config", "/api/analyst/config/test", "/api/analyst/finding/verdict",
     "/api/findings/ack", "/api/settings", "/api/backup",
     # routing (logical network object): per-device + fleet mutations
     "/api/devices/{did}/routes", "/api/devices/{did}/routes/delete",
