@@ -109,7 +109,9 @@ def fire_alert(dev, finding):
         except Exception as e:
             used.append(_chan_fail("telegram", e))
     wh = ch.get("webhook") or {}
-    if wh.get("enabled") and wh.get("url"):
+    # Scheme allowlist: the URL is admin-configured but must never reach urlopen
+    # as file://, gopher:// etc. (same guard discord already applies).
+    if wh.get("enabled") and wh.get("url") and wh["url"].startswith(("http://", "https://")):
         try:
             payload = json.dumps({"ts": owctl.now(), "device": dev["name"], "host": dev["host"], **finding}).encode()
             req = urllib.request.Request(wh["url"], data=payload,
@@ -121,18 +123,21 @@ def fire_alert(dev, finding):
             used.append(_chan_fail("webhook", e))
     nf = ch.get("ntfy") or {}
     if nf.get("enabled") and nf.get("topic"):
-        try:
-            server = (nf.get("server") or "https://ntfy.sh").rstrip("/")
-            payload = text.encode()
-            req = urllib.request.Request(
-                f"{server}/{nf['topic']}", data=payload,
-                headers={"Content-Type": "text/plain",
-                         "Title": f"owctl [{finding['severity']}] {dev['name']}"})
-            with urllib.request.urlopen(req, timeout=20) as r:
-                r.read()
-            used.append("ntfy")
-        except Exception as e:
-            used.append(_chan_fail("ntfy", e))
+        server = (nf.get("server") or "https://ntfy.sh").rstrip("/")
+        if not server.startswith(("http://", "https://")):
+            used.append(_chan_fail("ntfy", ValueError(f"server URL must be http(s): {server!r}")))
+        else:
+            try:
+                payload = text.encode()
+                req = urllib.request.Request(
+                    f"{server}/{nf['topic']}", data=payload,
+                    headers={"Content-Type": "text/plain",
+                             "Title": f"owctl [{finding['severity']}] {dev['name']}"})
+                with urllib.request.urlopen(req, timeout=20) as r:
+                    r.read()
+                used.append("ntfy")
+            except Exception as e:
+                used.append(_chan_fail("ntfy", e))
     po = ch.get("pushover") or {}
     if po.get("enabled") and po.get("token") and po.get("user_key"):
         try:
