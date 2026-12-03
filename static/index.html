@@ -2000,7 +2000,8 @@ async function renderAlerts(){
     <div class="row" style="margin-top:8px"><div style="flex:1"><label>Webhook URL</label><input id="al-dc-url" type="password" value="${esc(ch.discord&&ch.discord.webhook_url)}" placeholder="https://discord.com/api/webhooks/…"></div></div>
   </div>
   <div class="row fsec"><button class="act pri" id="al-save">Save alerting config</button></div>
-  <h3 style="margin-top:20px">Recent alerts</h3><div id="al-log"></div>`;
+  <h3 style="margin-top:20px">Recent alerts</h3><div id="al-log"></div>
+  <h3 style="margin-top:20px">AI analyst</h3><div id="ai-box"><p class="muted">Loading…</p></div>`;
   const v=id=>document.getElementById(id).value;
   document.getElementById('al-save').onclick=async()=>{
     const b=id=>document.getElementById(id).checked;
@@ -2020,6 +2021,56 @@ async function renderAlerts(){
       `<table><tr><th>Time</th><th>Device</th><th>Severity</th><th>Message</th><th>Channels</th></tr>`+
       log.map(l=>`<tr><td class="small">${esc(l.ts)}</td><td>${esc(l.device)}</td><td><span class="badge b-${tok(l.severity)}">${esc(l.severity)}</span></td><td>${esc(l.message)}</td><td class="small">${esc(l.channels)}</td></tr>`).join('')+`</table>`
       :'<p class="muted">No alerts logged yet.</p>'})();
+  (async()=>{
+    const box=document.getElementById('ai-box');
+    let cs,fs;
+    try{cs=await api('/analyst/config');fs=await api('/analyst/findings?limit=20');}
+    catch(e){if(box)box.innerHTML=`<p class="muted">AI analyst unavailable: ${esc(e.message||e)}</p>`;return;}
+    const c=cs.config||{};
+    if(box)box.innerHTML=`<div class="card fsec"><h3>Model pass</h3>
+      <label><input type="checkbox" id="ai-en" ${c.enabled?'checked':''}> enabled (server env OWCTL_AI_ENABLED=1 is the hard floor)</label>
+      <div class="row" style="margin-top:8px">
+        <div style="flex:1"><label>Model base URL (LAN/private only)</label><input id="ai-url" value="${esc(c.base_url)}" placeholder="http://192.168.55.43:3001/v1"></div>
+        <div><label>API key</label><input id="ai-key" type="password" value="" placeholder="${c.api_key_set?'stored — blank keeps it':'none set'}"></div>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <div><label>Fast model name</label><input id="ai-model" value="${esc(c.model_fast)}"></div>
+        <div><label>Pass cadence</label><select id="ai-sched">${['never','daily','weekly'].map(s=>`<option ${s===c.pass_schedule?'selected':''}>${s}</option>`).join('')}</select></div>
+        <div><label>Daily token budget</label><input id="ai-budget" value="${esc(c.budget_tokens_day)}" style="width:120px"></div>
+        <div><label>Alert conf. ≥</label><input id="ai-conf" value="${esc(c.min_alert_confidence)}" style="width:80px"></div>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button class="act pri" id="ai-save">Save AI config</button>
+        <button class="act" id="ai-test">Test endpoint</button>
+        <span class="muted small">tokens today: ${esc(cs.tokens_today)} · env gate: ${cs.env_enabled?'ON':'OFF'}${cs.allow_cloud?' · cloud allowed':''}</span>
+      </div>
+      <div id="ai-testout" class="small muted"></div>
+    </div>
+    <h4 style="margin-top:12px">AI findings</h4><div id="ai-find">${fs.findings&&fs.findings.length?
+      `<table><tr><th>Time</th><th>Device</th><th>Sev</th><th>Finding</th><th>Conf</th><th>Verdict</th></tr>`+
+      fs.findings.map(f=>`<tr><td class="small">${esc(f.ts)}</td><td>${esc(f.device_name)}</td><td><span class="badge b-${tok(f.severity)}">${esc(f.severity)}</span></td><td>${esc(f.title)}<div class="small muted">${esc(f.body)}${f.evidence_rows&&f.evidence_rows.length?'&nbsp;·&nbsp;evidence: '+f.evidence_rows.map(e=>esc(e.kind)+': '+esc(String(e.message||'').slice(0,80))).join(' | '):''}</div></td><td>${esc(Math.round((f.confidence||0)*100))}%</td><td class="small"><button class="act" onclick="aiVerdict(${f.id},'useful')">useful</button> <button class="act" onclick="aiVerdict(${f.id},'noise')">noise</button>${f.verdict&&f.verdict!=='open'?' <b>'+esc(f.verdict)+'</b>':''}</td></tr>`).join('')+`</table>`
+      :'<p class="muted">No AI findings yet — configure the model pass and wait for a signal digest.</p>'}</div>`;
+    document.getElementById('ai-save').onclick=async()=>{
+      const body={enabled:document.getElementById('ai-en').checked,
+        base_url:v('ai-url'),api_key:v('ai-key'),model_fast:v('ai-model'),
+        pass_schedule:v('ai-sched'),budget_tokens_day:parseInt(v('ai-budget'))||200000,
+        min_alert_confidence:parseFloat(v('ai-conf'))};
+      try{await api('/analyst/config',{method:'PUT',body:JSON.stringify(body)});toast('AI config saved');}
+      catch(e){toast('AI config rejected: '+(e.message||e),true);}
+    };
+    document.getElementById('ai-test').onclick=async()=>{
+      const out=document.getElementById('ai-testout');out.textContent='probing…';
+      try{const r=await api('/analyst/config/test',{method:'POST'});
+        out.textContent=r.ok?('reachable — models: '+(r.models||[]).join(', ')):'probe returned no models';}
+      catch(e){out.textContent='probe failed: '+(e.message||e);}
+    };
+  })();
+}
+
+async function aiVerdict(id,verdict){
+  try{await api('/analyst/finding/verdict',{method:'POST',body:JSON.stringify({id,verdict})});
+    toast('marked '+verdict);renderAlerts();}
+  catch(e){toast('verdict failed: '+(e.message||e),true);}
 }
 
 function showLogin(msg){
