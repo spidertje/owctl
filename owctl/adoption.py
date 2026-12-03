@@ -147,7 +147,7 @@ def enroll_device(host, name, role, ssh_user, ssh_password, ssh_port=22):
                 cmd += "chmod 600 \"$H/.ssh/authorized_keys\""
                 out, err, status = owctl._exec_capture(c, cmd, timeout=60)
                 if status != 0:
-                    enriched = owctl.enrich_device_error(dev, (err or out).strip(), "push_ssh_key")
+                    enriched = owctl.enrich_device_error(device, (err or out).strip(), "push_ssh_key")
                     raise RuntimeError(enriched)
             finally:
                 c.close()
