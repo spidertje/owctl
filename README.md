@@ -117,6 +117,9 @@ in one volume — back it up, or a lost volume means lost logins **and** the
 SSH key your routers trust. `docs/DOCKER.md` has the full guide (cert SANs
 via `OWCTL_SSL_CN`, `OWCTL_CRED_KEY`, networking notes, upgrades).
 
+Design notes: `docs/AI-ANALYSER.md` — an AI log analyser for the fleet
+(design draft only, not implemented).
+
 ## Security model
 
 - **Auth is always enforced** on `/api/*` via **password login only**
