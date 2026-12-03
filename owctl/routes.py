@@ -453,12 +453,13 @@ async def add_device(request: Request):
     try:
         did = owctl.execute(
             "INSERT INTO devices(name,host,role,access,ssh_port,ssh_user,ssh_password,key_path,"
-            "luci_user,luci_pass,luci_port,added_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            "luci_user,luci_pass,luci_port,added_at,tags) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (name, host, role, d.get("access") or "ssh",
              int(d.get("ssh_port") or 22), d.get("ssh_user") or "root",
              owctl._store_device_cred(d.get("ssh_password") or ""), d.get("key_path") or "",
              d.get("luci_user") or "root", owctl._store_device_cred(d.get("luci_pass") or ""),
-             (int(d["luci_port"]) if d.get("luci_port") else None), owctl.now()))
+             (int(d["luci_port"]) if d.get("luci_port") else None), owctl.now(),
+             d.get("tags") or ""))
     except sqlite3.IntegrityError:
         raise HTTPException(400, f"host {host} already registered")
     return {"id": did}
@@ -506,7 +507,8 @@ _DEVICE_SCOPED_TABLES = (
     "config_history", "traffic_samples", "device_heartbeats", "offline_events",
     "owctl_actions", "dhcp", "dns", "dyndns", "qos", "fw_rules",
     "device_status", "pending_applies", "vlans_devices", "routes_devices",
-    "roam_devices", "wg_interfaces", "wg_peers", "guest_devices")
+    "roam_devices", "wg_interfaces", "wg_peers", "guest_devices",
+    "bandwidth_samples", "device_logs")
 
 
 @owctl.app.delete("/api/devices/{did}")
@@ -1997,23 +1999,37 @@ async def device_guest_wifi(request: Request, did: int):
     method = d.get("method", "create")
     apply = d.get("apply") is not False
     if method == "delete":
-        # Delete guest WiFi config
+        # Delete guest WiFi config. Mirrors do_guest_wifi's section naming:
+        # 'guest_' + _uci_slug(ssid). The old code had two defects: (a) with an
+        # ssid it computed iface_name and then NEVER deleted anything (still
+        # reported ok), (b) without an ssid the discovery grep matched every
+        # wifi-iface (all have a .ssid option) and deleted the ssid OPTION
+        # from all of them instead of the guest section.
         c = await run_in_threadpool(owctl._ssh_connect, cur[0])
+        deleted = []
         try:
-            iface_name = f"guest_{ssid.replace(' ', '_').replace('-', '_')}" if ssid else None
-            if not iface_name:
-                # Try to find existing guest interface
-                stdin, stdout, stderr = c.exec_command("uci show wireless | grep -E 'guest|ssid' | grep -v default", timeout=10)
+            if ssid:
+                sections = [f"guest_{owctl._uci_slug(ssid)}"]
+            else:
+                # Discover guest sections via their type-declaration lines:
+                # wireless.guest_x=wifi-iface (one line per section).
+                stdin, stdout, stderr = c.exec_command(
+                    "uci show wireless 2>/dev/null | grep -E '^wireless\\.guest_[A-Za-z0-9_]+=wifi-iface$'",
+                    timeout=10)
                 out = stdout.read().decode()
-                if 'wifi-iface' in out:
-                    for line in out.strip().split('\n'):
-                        if '=' in line:
-                            iface = line.split('=')[0].strip()
-                            c.exec_command(f"uci delete {iface}")
-                c.exec_command("uci commit wireless")
+                sections = []
+                for line in out.strip().splitlines():
+                    m = re.match(r"^wireless\.([A-Za-z0-9_]+)=wifi-iface$", line)
+                    if m:
+                        sections.append(m.group(1))
+            for sec in sections:
+                # section name matched [A-Za-z0-9_]+ (or built from _uci_slug) — safe to interpolate
+                c.exec_command(f"uci delete wireless.{sec}")
+                deleted.append(sec)
+            c.exec_command("uci commit wireless")
         finally:
             c.close()
-        return {"ok": True, "action": "deleted"}
+        return {"ok": True, "action": "deleted", "sections": deleted}
     if not ssid or not password:
         raise HTTPException(400, "ssid and password required")
     try:
@@ -2630,8 +2646,8 @@ async def auth_setup(request: Request):
     d = await request.json()
     password = (d.get("password") or "").strip()
     confirm = (d.get("confirm") or "").strip()
-    if len(password) < 4:
-        raise HTTPException(status_code=400, detail="password must be at least 4 characters")
+    if len(password) < 8:
+        raise HTTPException(status_code=400, detail="password must be at least 8 characters")
     if len(password.encode("utf-8")) > 72:
         raise HTTPException(status_code=400, detail="password must be at most 72 bytes (UTF-8)")
     if password != confirm:

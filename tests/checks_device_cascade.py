@@ -60,6 +60,8 @@ seeds = [
     ("wg_interfaces", "INSERT INTO wg_interfaces(device_id,section,listen_port,address,applied_at) VALUES(?,?,?,?,?)", (did, "wg0", 51820, "10.9.0.1/24", owctl.now())),
     ("wg_peers", "INSERT INTO wg_peers(device_id,iface_section,section,public_key,allowed_ips,endpoint,applied_at) VALUES(?,?,?,?,?,?,?)", (did, "wg0", "wg0_peer", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", "10.9.0.2/32", "192.168.1.1:51820", owctl.now())),
     ("guest_devices", "INSERT INTO guest_devices(device_id,role,step,ok,applied_at) VALUES(?,?,?,?,?)", (did, "ap", "vlan", 1, owctl.now())),
+    ("bandwidth_samples", "INSERT INTO bandwidth_samples(device_id,ts,key,bytes_total,packets) VALUES(?,?,?,?,?)", (did, owctl.now(), "aa:bb:cc:dd:ee:ff", 10, 1)),
+    ("device_logs", "INSERT INTO device_logs(device_id,ts,msg) VALUES(?,?,?)", (did, owctl.now(), "ck log")),
 ]
 seeded = []
 for table, ins, params in seeds:
