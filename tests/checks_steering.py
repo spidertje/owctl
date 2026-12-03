@@ -217,6 +217,36 @@ if original_do_steering is not None:
 else:
     delattr(owctl, 'do_steering')
 
+# ============ do_steering script pinning (real function, mock the SSH layer) ============
+
+print("\n=== do_steering (script pinning) ===")
+
+captured = {}
+def mock_run_ssh(dev, script, action, detail, desc):
+    captured["script"] = script
+    captured["action"] = action
+    return ("", "", 0)
+_real_run_ssh = owctl._run_ssh
+_real_ssh_connect = owctl._ssh_connect
+owctl._run_ssh = mock_run_ssh
+owctl._ssh_connect = lambda dev: (_ for _ in ()).throw(RuntimeError("no pkg install in test"))
+try:
+    dev = {"id": 1, "name": "st-ck", "host": "192.0.2.99", "access": "ssh"}
+    owctl.do_steering(dev, True, {"steering_interval": "1000"}, install_if_missing=False, apply=True)
+    s = captured.get("script", "")
+    check("apply=True script contains usteer restart", "/etc/init.d/usteer restart" in s)
+    check("apply=True uci lines precede restart",
+          s.index("uci set usteer.global.enabled=1") < s.index("/etc/init.d/usteer restart"))
+    check("script joins commands with newlines (one per line)",
+          all("\nuci set " in s for _ in [0]) and "uci commit usteer\n/etc/init.d" in s)
+    owctl.do_steering(dev, False, {}, install_if_missing=False, apply=False)
+    s2 = captured.get("script", "")
+    check("apply=False (save-only) has NO service action", "/etc/init.d/usteer" not in s2)
+    check("apply=False still writes enabled=0", "uci set usteer.global.enabled=0" in s2)
+finally:
+    owctl._run_ssh = _real_run_ssh
+    owctl._ssh_connect = _real_ssh_connect
+
 # ============ Summary ============
 
 print(f"\n=== SUMMARY ===")

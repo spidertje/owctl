@@ -172,22 +172,18 @@ def do_steering(dev, enable, options, install_if_missing=True, apply=True):
     # Build the UCI commands
     cmds = build_steering_cmds(enable, options)
     script = "\n".join(cmds) + "\n"
-
-    # Apply or disable/restart
     if apply:
-        restart_cmd = "/etc/init.d/usteer restart 2>/dev/null || true"
-        try:
-            owctl._run_ssh(dev, script, "steering_apply", f"enable={enable} nopts={len(options)}", "steering apply")
-        except Exception:
-            pass
-        detail = f"enable={enable} nopts={len(options)}"
-    else:
-        stop_cmd = "/etc/init.d/usteer disable 2>/dev/null || /etc/init.d/usteer stop 2>/dev/null || true"
-        try:
-            owctl._run_ssh(dev, script, "steering_apply", f"enable={enable} nopts={len(options)}", "steering apply")
-        except Exception:
-            pass
-        detail = f"enable={enable} nopts={len(options)}"
+        # Save & Apply: restart usteer in the same session so the config takes
+        # effect. (The old code built restart_cmd/stop_cmd strings but never
+        # executed either — usteer kept running with the previous config.)
+        script += "/etc/init.d/usteer restart 2>/dev/null || true\n"
+    try:
+        owctl._run_ssh(dev, script, "steering_apply", f"enable={enable} nopts={len(options)}", "steering apply")
+    except Exception:
+        pass
+    detail = f"enable={enable} nopts={len(options)}"
+    # Save-only (apply=False): the pending-apply ledger records the feature so
+    # a later Apply runs the saved restart; no service action here.
 
     owctl.set_pending(dev, "wireless", apply)
 
