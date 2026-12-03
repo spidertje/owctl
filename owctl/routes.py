@@ -31,7 +31,7 @@ async def pending_apply(request: Request, did: int):
     """Apply (restart the daemons for) this device's saved-but-not-applied
     config changes — the LuCI 'Save & Apply' half, run on demand."""
     dev = _require_device(did)
-    return owctl.apply_pending_for(dev)
+    return await run_in_threadpool(owctl.apply_pending_for, dev)
 
 
 @owctl.app.get("/api/devices/{did}/pending-applies")
@@ -80,7 +80,7 @@ async def pending_apply_all(request: Request):
         if not owctl.pending_apply_for(dev):
             continue  # nothing pending on this device
         try:
-            results.append(owctl.apply_pending_for(dev))
+            results.append(await run_in_threadpool(owctl.apply_pending_for, dev))
         except Exception as e:
             results.append({"device": dev["name"], "ok": False, "error": str(e)})
     ok = sum(1 for r in results if r.get("ok"))

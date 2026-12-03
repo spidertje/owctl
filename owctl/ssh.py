@@ -142,6 +142,7 @@ def _exec_capture(client, cmd, timeout=300):
     """Run cmd on an open client, draining stdout+stderr in parallel (no pipe deadlock).
     Returns (stdout, stderr, exit_status)."""
     chan = client.get_transport().open_session()
+    chan.settimeout(timeout)  # without it recv_exit_status() can hang forever on a wedged device
     chan.exec_command(cmd)
     out_q, err_q = [], []
     # Cap output so a runaway remote command (cat a 200MB log) cannot OOM us.
