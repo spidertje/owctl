@@ -1,11 +1,13 @@
 # AI log analyser — design doc
 
-Status: **Phase 1 (deterministic S1 digest) is implemented** — `owctl/analyst.py`,
-pinned by `tests/checks_analyst.py`. Phases 2–3 (the model passes) remain
-design-only. Enable with `OWCTL_AI_ENABLED=1`; push cadence
-`OWCTL_AI_SIGNAL=never|daily|weekly` (default `never`), burst threshold
+Status: **Phases 1–2 implemented** — `owctl/analyst.py` (S1 deterministic
+digest + S2 model pass + citation gate), pinned by `tests/checks_analyst.py`,
+live-tested by `scripts/smoke_analyst.py`. Phase 3 (correlation, deep pass)
+remains design-only. Server floor: `OWCTL_AI_ENABLED=1`; signal-digest push
+cadence `OWCTL_AI_SIGNAL=never|daily|weekly` (default `never`), burst threshold
 `OWCTL_AI_BURST_MIN` (default 8), retention `OWCTL_AI_DIGEST_KEEP_DAYS` /
-`OWCTL_ANALYST_SIG_KEEP_DAYS`. Read surface: `GET /api/analyst/signals`.
+`OWCTL_ANALYST_SIG_KEEP_DAYS` / `OWCTL_AI_FINDINGS_KEEP_DAYS`. Read surfaces:
+`GET /api/analyst/signals`, `GET /api/analyst/findings`, `GET /api/analyst/config`.
 
 ## 1. What this is, in one sentence
 
@@ -136,23 +138,37 @@ Transport: stdlib `urllib` (httpx is test-only in requirements — do not add
 runtime deps casually). Endpoint is pure HTTP; no SDK needed. A 30 s timeout
 per call, one retry, then the pass is skipped (S1 still runs).
 
-## 6. Config surface
+## 6. Config surface (as shipped)
 
-Env vars (read like every other owctl setting; defaults make the feature
-**off**):
+Split: **day-to-day settings live in the `settings` table** (key `analyst_cfg`,
+edited via dashboard → Alerts tab → "AI analyst", backed by
+`GET/PUT /api/analyst/config`); **env vars are only the operator's hard
+floor** — the UI can never switch on what the operator switched off.
+
+```jsonc
+// analyst_cfg (settings table)
+{"enabled": true,                  // ANDed with OWCTL_AI_ENABLED
+ "base_url": "http://192.168.55.43:3001/v1",  // OpenAI-compatible, LAN-only validated
+ "api_key": "",                    // accepted by PUT, never echoed by GET
+ "model_fast": "…","model_deep": "",
+ "pass_schedule": "daily",         // never|daily|weekly
+ "budget_tokens_day": 200000,      // hard daily token budget (settings counter)
+ "min_alert_confidence": 0.7}      // HIGH/CRITICAL findings push at >= this
+```
 
 ```
-OWCTL_AI_ENABLED=0            # master switch, default off
-OWCTL_AI_BASE_URL=            # OpenAI-compatible endpoint (LAN only, validated)
-OWCTL_AI_MODEL_FAST=          # hourly model name
-OWCTL_AI_MODEL_DEEP=          # nightly model name
-OWCTL_AI_TOKEN_BUDGET_DAY=200000
-OWCTL_AI_PASS_HOURS=1         # hourly fast pass cadence
-OWCTL_AI_DEEP_AT=03:15        # nightly deep pass local time
+OWCTL_AI_ENABLED=0          # master switch for ALL analyst activity, default off
+OWCTL_AI_SIGNAL=never       # S1 digest push cadence (env-only, as before)
+OWCTL_AI_ALLOW_CLOUD=0      # unset: PUT base_url refuses any non-private endpoint
 ```
 
-Model output is untrusted input: rendered through the dashboard `esc()`/`tok()`
-sanitizers like everything else (checks_dashboard_xss sink-context pins apply).
+`PUT /api/analyst/config` refuses (400) non-http(s) schemes and base_urls that
+do not resolve exclusively to private/loopback/link-local addresses — the
+LAN-only guarantee is enforced server-side, not just in the UI. The Test
+button (`POST /api/analyst/config/test`) probes `/models` before any pass
+runs. Model output is untrusted input: schema-validated, citation-gated
+(non-resolving evidence = discarded), and rendered through the dashboard
+`esc()`/`tok()` sanitizers (checks_dashboard_xss sink-context pins apply).
 
 ## 7. How we know it's any good (gate before ship)
 
