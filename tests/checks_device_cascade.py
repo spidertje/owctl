@@ -66,6 +66,8 @@ seeds = [
      (owctl.now(), "analyst", did, "cascade-ck", "new_signature", "sig-ck", "ck signal", 1, "{}")),
     ("seen_signatures", "INSERT INTO seen_signatures(device_id,sig,first_ts,last_ts,count) VALUES(?,?,?,?,?)",
      (did, "sig-ck", owctl.now(), owctl.now(), 1)),
+    ("ai_findings", "INSERT INTO ai_findings(ts,device_id,device_name,severity,title,body,evidence,confidence,model,dedup_key) VALUES(?,?,?,?,?,?,?,?,?,?)",
+     (owctl.now(), did, "cascade-ck", "MEDIUM", "ck finding", "b", "[1]", 0.8, "m", "ck-finding")),
 ]
 seeded = []
 for table, ins, params in seeds:
@@ -74,6 +76,11 @@ for table, ins, params in seeds:
         seeded.append(table)
     except Exception as e:
         print(f"  (seed skipped for {table}: {e})")
+
+# fleet-wide AI finding (device_id NULL) must SURVIVE device removal
+owctl.execute("INSERT INTO ai_findings(ts,device_id,device_name,severity,title,body,"
+              "evidence,confidence,model,dedup_key) VALUES(?,?,?,?,?,?,?,?,?,?)",
+              (owctl.now(), None, "fleet", "LOW", "fleet finding", "b", "[1]", 0.5, "m", "fleet-finding"))
 
 r = client.delete(f"/api/devices/{did}")
 check("delete returns 200", r.status_code == 200 and r.json().get("ok") is True)
@@ -89,6 +96,8 @@ for table in seeded:
 check("no device_id rows left in any scoped table", not leftovers)
 if leftovers:
     print("  leftovers:", leftovers)
+check("fleet-wide ai_findings row survives device removal",
+      owctl.q("SELECT COUNT(*) AS n FROM ai_findings WHERE dedup_key='fleet-finding'")[0]["n"] == 1)
 
 # owctl_actions keys on the device NAME, not id — device removal should not
 # be expected to scrub the global action journal; assert it still exists.

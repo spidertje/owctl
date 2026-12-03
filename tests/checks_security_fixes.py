@@ -132,6 +132,7 @@ check("FAIL marker keeps class", "RuntimeError" in m)
 import owctl.ssh as _ssh
 class _BigChan:
     def exec_command(self, cmd): pass
+    def settimeout(self, t): pass  # real paramiko Channel has this (9bf8370)
     def makefile(self, mode="rb"): return _Repeat(b"x" * 1024)
     def makefile_stderr(self, mode="rb"): return _Repeat(b"")
     def recv_exit_status(self): return 0

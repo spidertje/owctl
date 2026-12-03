@@ -78,7 +78,7 @@ def count(table, cond="1=1", params=()):
 
 res = owctl._prune_retention()
 check("prune returns ok", isinstance(res, dict) and res.get("ok") is True, str(res))
-check("keep_days covers 15 tables", len(res.get("keep_days", {})) == 15, str(res.get("keep_days")))
+check("keep_days covers 16 tables", len(res.get("keep_days", {})) == 16, str(res.get("keep_days")))
 check("analyst tables retained", "ai_digest" in res.get("keep_days", {}) and "seen_signatures" in res.get("keep_days", {}))
 
 check("log_entries: old pruned, fresh kept",

@@ -129,6 +129,163 @@ os.environ["OWCTL_AI_ENABLED"] = "0"
 gate = owctl.analyst_signal_tick()
 check("disabled -> tick skips", gate.get("skipped") is not None or gate == {}, str(gate))
 
+# ── 8. Phase 2: model config validation ──────────────────────────────────
+v = owctl.validate_analyst_cfg({"base_url": "http://127.0.0.1:3001/v1",
+                                "model_fast": "m", "pass_schedule": "daily"})
+check("loopback base_url accepted", v["base_url"] == "http://127.0.0.1:3001/v1")
+try:
+    owctl.validate_analyst_cfg({"base_url": "http://8.8.8.8:1234/v1"})
+    check("public base_url refused (LAN-only pin)", False, "no exception")
+except ValueError:
+    check("public base_url refused (LAN-only pin)", True)
+os.environ["OWCTL_AI_ALLOW_CLOUD"] = "1"
+try:
+    owctl.validate_analyst_cfg({"base_url": "http://8.8.8.8:1234/v1"})
+    check("OWCTL_AI_ALLOW_CLOUD=1 permits public base_url", True)
+except ValueError:
+    check("OWCTL_AI_ALLOW_CLOUD=1 permits public base_url", False)
+del os.environ["OWCTL_AI_ALLOW_CLOUD"]
+for bad, why in (("ftp://127.0.0.1/x", "scheme"), ("http://", "no host")):
+    try:
+        owctl.validate_analyst_cfg({"base_url": bad})
+        check(f"base_url {why} refused", False, bad)
+    except ValueError:
+        check(f"base_url {why} refused", True)
+try:
+    owctl.validate_analyst_cfg({"pass_schedule": "hourly"})
+    check("bad pass_schedule refused", False)
+except ValueError:
+    check("bad pass_schedule refused", True)
+v = owctl.validate_analyst_cfg({"budget_tokens_day": 5, "min_alert_confidence": 9})
+check("budget clamped to floor", v["budget_tokens_day"] == 1000)
+check("confidence clamped to 1.0", v["min_alert_confidence"] == 1.0)
+
+# api_key round-trip: set, then PUT with empty key keeps stored key; GET never leaks
+owctl.set_analyst_cfg({"api_key": "sekret-123"})
+owctl.set_analyst_cfg({"model_fast": "m2"})
+raw = owctl.get_setting("analyst_cfg", "")
+check("empty-key PUT keeps stored api_key", "sekret-123" in (raw or ""), raw)
+pub = owctl.analyst_cfg_public() if hasattr(owctl, "analyst_cfg_public") else \
+    __import__("owctl.analyst", fromlist=["x"]).analyst_cfg_public()
+check("public config never contains api_key", "api_key" not in pub and pub.get("api_key_set") is True)
+
+# ── 9. citation gate (pure) ───────────────────────────────────────────────
+kept, dropped = owctl.validate_model_findings(
+    {"findings": [
+        {"title": "ok", "body": "b", "severity": "high", "confidence": 0.8, "evidence": [1]},
+        {"title": "fabricated", "body": "b", "severity": "HIGH", "confidence": 0.9, "evidence": [999]},
+        {"title": "uncited", "body": "b", "severity": "HIGH", "confidence": 0.9},
+        {"title": "bad sev", "body": "b", "severity": "EXTREME", "confidence": 0.9, "evidence": [1]},
+        {"title": "no conf", "body": "b", "severity": "LOW", "evidence": [1]},
+        {"title": "str ids", "body": "b", "severity": "LOW", "confidence": 0.5, "evidence": ["1"]},
+    ]}, {1, 2})
+check("cited finding kept", len(kept) == 1 and kept[0]["severity"] == "HIGH")
+check("fabricated/uncited/bad-schema findings discarded (never downgraded)", dropped == 5, str(dropped))
+many = {"findings": [{"title": f"t{i}", "body": "b", "severity": "LOW",
+                      "confidence": 0.5, "evidence": [1]} for i in range(9)]}
+kept9, dropped9 = owctl.validate_model_findings(many, {1})
+check("max 5 findings per pass", len(kept9) == 5 and dropped9 == 4)
+an = __import__("owctl.analyst", fromlist=["x"])
+check("_extract_json survives prose fences",
+      an._extract_json('Sure! ```json\n{"findings": []}\n``` done') == {"findings": []})
+check("_extract_json refuses garbage", an._extract_json("no json here") is None)
+
+# ── 10. end-to-end model pass against a stub OpenAI server ────────────────
+import http.server, json as _json, threading
+
+_digest_ids = []
+for i in range(2):
+    owctl.execute("INSERT INTO ai_digest(ts,source,device_id,device_name,kind,sig,message,count,meta) "
+                  "VALUES(?,?,?,?,?,?,?,?,?)",
+                  (owctl.now(), "analyst", None, "fleet", "new_signature", f"s{i}", f"signal {i}", 1, "{}"))
+    _digest_ids.append(owctl.q("SELECT MAX(id) m FROM ai_digest")[0]["m"])
+
+_reply = {"findings": [
+    {"title": "Real signal cluster", "body": "two new signatures in one night",
+     "severity": "HIGH", "confidence": 0.9, "evidence": _digest_ids},
+    {"title": "Hallucinated", "body": "made up", "severity": "CRITICAL",
+     "confidence": 0.99, "evidence": [999999]},
+]}
+
+class _Stub(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        body = _json.dumps({"choices": [{"message": {"content": _json.dumps(_reply)}}],
+                            "usage": {"total_tokens": 123}}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *a):
+        pass
+
+_srv = http.server.HTTPServer(("127.0.0.1", 0), _Stub)
+_port = _srv.server_address[1]
+threading.Thread(target=_srv.serve_forever, daemon=True).start()
+
+os.environ["OWCTL_AI_ENABLED"] = "1"
+owctl.set_analyst_cfg({"base_url": f"http://127.0.0.1:{_port}/v1",
+                       "model_fast": "stub-model", "pass_schedule": "daily"})
+owctl.set_setting("analyst_ai_last_ts", "0")
+owctl.set_setting(an._tokens_key(), "0")
+res = owctl.analyst_ai_tick()
+_srv.shutdown()
+check("tick ran model pass", res.get("inserted") == 1, str(res))
+check("citation gate dropped the fabricated finding in-line", res.get("dropped") == 1, str(res))
+check("tokens metered from usage field", an.tokens_used_today() == 123, str(an.tokens_used_today()))
+rows = owctl.q("SELECT * FROM ai_findings ORDER BY id")
+check("finding stored with evidence + model name",
+      len(rows) == 1 and rows[0]["model"] == "stub-model" and _json.loads(rows[0]["evidence"]) == _digest_ids,
+      str(rows))
+al_ai = owctl.q("SELECT * FROM alert_log WHERE rule_id='analyst-ai'")
+check("HIGH + conf>=threshold pushed to alert_log", len(al_ai) == 1 and al_ai[0]["severity"] == "HIGH", str(al_ai))
+
+# cadence slot burned once; rerun -> cadence skip
+res2 = owctl.analyst_ai_tick()
+check("cadence gate on AI pass (no second run same day)", res2.get("skipped") == "cadence", str(res2))
+
+# dedup: same title within 7 days -> not re-inserted
+owctl.set_setting("analyst_ai_last_ts", "0")
+_srv2 = http.server.HTTPServer(("127.0.0.1", 0), _Stub)
+threading.Thread(target=_srv2.serve_forever, daemon=True).start()
+owctl.set_analyst_cfg({"base_url": f"http://127.0.0.1:{_srv2.server_address[1]}/v1",
+                       "model_fast": "stub-model", "pass_schedule": "daily"})
+res3 = owctl.analyst_ai_tick()
+_srv2.shutdown()
+check("dedup_key blocks re-report within 7 days",
+      res3.get("dupes") == 1 and res3.get("inserted") == 0
+      and owctl.q("SELECT COUNT(*) n FROM ai_findings")[0]["n"] == 1, str(res3))
+
+# budget gate: usage already over budget -> skip before any model call
+owctl.set_setting("analyst_ai_last_ts", "0")
+owctl.set_setting(an._tokens_key(), "999999")
+owctl.set_analyst_cfg({"base_url": f"http://127.0.0.1:{_srv2.server_address[1]}/v1",
+                       "model_fast": "stub-model", "pass_schedule": "daily",
+                       "budget_tokens_day": 1000})
+res4 = owctl.analyst_ai_tick()
+check("token budget gates the pass", res4.get("skipped") == "token budget", str(res4))
+owctl.set_analyst_cfg({"pass_schedule": "never"})
+check("pass_schedule=never disables", owctl.analyst_ai_tick().get("skipped") == "pass not configured")
+
+# ── 11. route-level surface (starlette TestClient, OWCTL_ALLOW_OPEN=1) ────
+from starlette.testclient import TestClient
+tc = TestClient(owctl.app)
+fid = owctl.q("SELECT id FROM ai_findings ORDER BY id LIMIT 1")[0]["id"]
+r = tc.post("/api/analyst/finding/verdict", json={"id": fid, "verdict": "noise"})
+# NB owctl.execute returns lastrowid, not rowcount — the route must exist-check
+check("verdict route updates an existing finding", r.status_code == 200 and r.json().get("ok") is True,
+      f"{r.status_code} {r.text[:120]}")
+check("verdict persisted",
+      owctl.q("SELECT verdict FROM ai_findings WHERE id=?", (fid,))[0]["verdict"] == "noise")
+check("verdict route 404s on unknown id",
+      tc.post("/api/analyst/finding/verdict", json={"id": 999999, "verdict": "useful"}).status_code == 404)
+check("verdict route 400s on bad verdict",
+      tc.post("/api/analyst/finding/verdict", json={"id": fid, "verdict": "meh"}).status_code == 400)
+rg = tc.get("/api/analyst/findings")
+check("findings route embeds evidence_rows",
+      rg.status_code == 200 and rg.json()["findings"] and rg.json()["findings"][0].get("evidence_rows"),
+      rg.text[:200])
+
 # ── surface ───────────────────────────────────────────────────────────────
 check("hasattr owctl.analyst_* attached",
       all(hasattr(owctl, n) for n in ("analyst_signal_tick", "analyst_cycle", "normalize_sig")))
