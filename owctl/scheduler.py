@@ -44,9 +44,17 @@ def _scheduler():
         owctl._db_backup()
         owctl._prune_retention()
         # 3) audit the fleet (serial; per-device try/except so one bad device
-        #    never kills the pass).
+        #    never kills the pass). The device-list query and the offline
+        #    bookkeeping in the except handler are guarded too: a DB-level
+        #    error there must not kill this daemon thread (it is started once
+        #    with no restart; a dead scheduler = audits silently stop).
         online = offline = 0
-        for dev in owctl.q("SELECT * FROM devices WHERE access IN ('ssh','luci')"):
+        try:
+            devs = owctl.q("SELECT * FROM devices WHERE access IN ('ssh','luci')")
+        except Exception as e:
+            logger.warning("scheduler cycle %d: device list failed: %s", cycle, e)
+            devs = []
+        for dev in devs:
             try:
                 st = owctl.gather(dev)
                 owctl.record_heartbeat(dev, True)
@@ -55,10 +63,13 @@ def _scheduler():
                 owctl._ddns_apply(dev, st)
                 online += 1
             except Exception as e:
-                owctl.record_heartbeat(dev, False)
-                owctl.execute("UPDATE devices SET status='offline' WHERE id=?", (dev["id"],))
                 offline += 1
                 logger.info("audit: %s (%s) failed: %s", dev.get("name"), dev.get("host"), e)
+                try:
+                    owctl.record_heartbeat(dev, False)
+                    owctl.execute("UPDATE devices SET status='offline' WHERE id=?", (dev["id"],))
+                except Exception as e2:
+                    logger.warning("audit: %s offline bookkeeping failed: %s", dev.get("name"), e2)
         logger.info("scheduler cycle %d: audit done — %d online, %d offline", cycle, online, offline)
         # 4) sleep until the next cycle, measured from the CYCLE START
         #    (monotonic): a slow audit pass shortens the sleep instead of
