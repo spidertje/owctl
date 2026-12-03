@@ -148,9 +148,11 @@ def _parse_wan6_from_net(out_net):
         m = re.match(r"^network\.([A-Za-z0-9_-]+)=network$", line)
         if m and m.group(1) == "wan6":
             wan6_present = True
-        # Match: network.wan6.proto=\u2018value\u2019 or network.wan6.proto=value
+        # Match: network.wan6.proto='value' or network.wan6.proto=value
+        # (the old pattern had literal \u2018/\u2019 smart quotes and no '=';
+        # it never matched real `uci show` output — wan6_proto was always None)
         m = re.match(
-            r"^network\.([A-Za-z0-9_-]+)\u2018(.*?)\u2019$", line
+            r"^network\.([A-Za-z0-9_-]+)\.proto='?([^'\"\s]+)'?$", line
         )
         if m and m.group(1) == "wan6":
             wan6_proto = m.group(2)

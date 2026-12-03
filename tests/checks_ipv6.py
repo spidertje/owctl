@@ -86,6 +86,7 @@ def test_read_ipv6_mock():
     assert result["device"] == "test"
     assert len(result["lan_sections"]) > 0
     assert result["wan6"]["wan6_present"] == True
+    assert result["wan6"]["wan6_proto"] == "dhcpv6"  # regression: broken regex made this always None
     assert result["wan6_status"]["up"] == True
     assert result["wan6_status"]["has_pd"] == True
 
