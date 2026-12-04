@@ -149,7 +149,9 @@ floor** — the UI can never switch on what the operator switched off.
 // analyst_cfg (settings table)
 {"enabled": true,                  // ANDed with OWCTL_AI_ENABLED
  "base_url": "http://192.168.55.43:3001/v1",  // OpenAI-compatible, LAN-only validated
- "api_key": "",                    // accepted by PUT, never echoed by GET
+ "api_key": "",                    // accepted by PUT, never echoed by GET,
+                                      // stored encrypted (enc.v1. / OWCTL_CRED_KEY
+                                      // machinery; legacy plaintext self-migrates)
  "model_fast": "…","model_deep": "",
  "pass_schedule": "daily",         // never|daily|weekly
  "budget_tokens_day": 200000,      // hard daily token budget (settings counter)

@@ -161,10 +161,12 @@ check("budget clamped to floor", v["budget_tokens_day"] == 1000)
 check("confidence clamped to 1.0", v["min_alert_confidence"] == 1.0)
 
 # api_key round-trip: set, then PUT with empty key keeps stored key; GET never leaks
+# (since the at-rest encryption commit, the raw row holds only enc.v1. — assert
+# via the decrypted view, which is exactly what the model client receives)
 owctl.set_analyst_cfg({"api_key": "sekret-123"})
 owctl.set_analyst_cfg({"model_fast": "m2"})
-raw = owctl.get_setting("analyst_cfg", "")
-check("empty-key PUT keeps stored api_key", "sekret-123" in (raw or ""), raw)
+check("empty-key PUT keeps stored api_key", owctl.analyst_cfg()["api_key"] == "sekret-123",
+      owctl.get_setting("analyst_cfg", ""))
 pub = owctl.analyst_cfg_public() if hasattr(owctl, "analyst_cfg_public") else \
     __import__("owctl.analyst", fromlist=["x"]).analyst_cfg_public()
 check("public config never contains api_key", "api_key" not in pub and pub.get("api_key_set") is True)
@@ -285,6 +287,25 @@ rg = tc.get("/api/analyst/findings")
 check("findings route embeds evidence_rows",
       rg.status_code == 200 and rg.json()["findings"] and rg.json()["findings"][0].get("evidence_rows"),
       rg.text[:200])
+
+# ── 12. api_key encrypted at rest (device-cred machinery, enc.v1.) ────────
+import json as _json12
+_FULL = {"enabled": True, "base_url": "http://127.0.0.1:9/v1", "model_fast": "m1",
+         "model_deep": "", "pass_schedule": "never", "budget_tokens_day": 50000,
+         "min_alert_confidence": 0.7}
+owctl.set_analyst_cfg(dict(_FULL, api_key="sv-k1"))
+_raw = lambda: owctl.get_setting("analyst_cfg", "")
+check("PUT stores api_key NOT plaintext", "sv-k1" not in _raw() and "enc.v1." in _raw(), _raw()[:80])
+check("api_key decrypts back for the client", owctl.analyst_cfg()["api_key"] == "sv-k1")
+owctl.set_analyst_cfg(dict(_FULL, api_key=""))
+check("blank PUT keeps the stored (encrypted) key",
+      "sv-k1" not in _raw() and owctl.analyst_cfg()["api_key"] == "sv-k1")
+owctl.set_setting("analyst_cfg", _json12.dumps(dict(_FULL, api_key="legacy-k9")))
+check("legacy plaintext self-migrates on first read",
+      owctl.analyst_cfg()["api_key"] == "legacy-k9"
+      and "legacy-k9" not in _raw() and "enc.v1." in _raw())
+check("PUT response still exposes no api_key",
+      "api_key" not in owctl.analyst_cfg_public() and owctl.analyst_cfg_public()["api_key_set"])
 
 # ── surface ───────────────────────────────────────────────────────────────
 check("hasattr owctl.analyst_* attached",

@@ -405,6 +405,8 @@ import urllib.parse
 import urllib.request
 
 ANALYST_CFG_KEY = "analyst_cfg"
+# must match audit._ENC_PREFIX — the device-credential at-rest encryption
+_ENC_PREFIX = "enc.v1."
 _DEFAULT_CFG = {
     "enabled": True,               # ANDed with the OWCTL_AI_ENABLED env floor
     "base_url": "",                # e.g. http://192.168.55.43:3001/v1
@@ -428,8 +430,19 @@ def analyst_cfg() -> dict:
                 for k in list(_DEFAULT_CFG) + ["api_key"]:
                     if k in d:
                         cfg[k] = d[k]
+                stored = cfg["api_key"]
+                if isinstance(stored, str) and stored and not stored.startswith(_ENC_PREFIX):
+                    # one-time migration: a legacy plaintext key is encrypted
+                    # in place on first read; failure must never break the read
+                    try:
+                        cfg["api_key"] = owctl._store_device_cred(stored)
+                        d["api_key"] = cfg["api_key"]
+                        owctl.set_setting(ANALYST_CFG_KEY, json.dumps(d))
+                    except Exception:
+                        cfg["api_key"] = stored
         except ValueError:
             pass
+    cfg["api_key"] = owctl._stored_device_cred(cfg["api_key"])
     return cfg
 
 
@@ -496,8 +509,11 @@ def validate_analyst_cfg(d: dict) -> dict:
 def set_analyst_cfg(d: dict) -> dict:
     new = validate_analyst_cfg(d)
     if not new["api_key"]:
-        # empty key in a PUT means 'keep the stored one' (the UI never sees it)
+        # empty key in a PUT means 'keep the stored one' (the UI never sees it);
+        # analyst_cfg() hands back the decrypted value, re-encrypted below
         new["api_key"] = analyst_cfg().get("api_key", "")
+    if new["api_key"]:
+        new["api_key"] = owctl._store_device_cred(new["api_key"])
     owctl.set_setting(ANALYST_CFG_KEY, json.dumps(new))
     return new
 
