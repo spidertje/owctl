@@ -2026,6 +2026,7 @@ async function renderAlerts(){
     let cs,fs;
     try{cs=await api('/analyst/config');fs=await api('/analyst/findings?limit=20');}
     catch(e){if(box)box.innerHTML=`<p class="muted">AI analyst unavailable: ${esc(e.message||e)}</p>`;return;}
+    let st=null;try{st=await api('/analyst/stats');}catch(e){}
     const c=cs.config||{};
     if(box)box.innerHTML=`<div class="card fsec"><h3>Model pass</h3>
       <label><input type="checkbox" id="ai-en" ${c.enabled?'checked':''}> enabled (server env OWCTL_AI_ENABLED=1 is the hard floor)</label>
@@ -2035,7 +2036,9 @@ async function renderAlerts(){
       </div>
       <div class="row" style="margin-top:8px">
         <div><label>Fast model name</label><input id="ai-model" value="${esc(c.model_fast)}"></div>
+        <div><label>Deep model (story)</label><input id="ai-deep" value="${esc(c.model_deep||'')}" placeholder="optional"></div>
         <div><label>Pass cadence</label><select id="ai-sched">${['never','daily','weekly'].map(s=>`<option ${s===c.pass_schedule?'selected':''}>${s}</option>`).join('')}</select></div>
+        <div><label>Story cadence</label><select id="ai-story">${['never','daily','weekly'].map(s=>`<option ${s===(c.story_schedule||'weekly')?'selected':''}>${s}</option>`).join('')}</select></div>
         <div><label>Daily token budget</label><input id="ai-budget" value="${esc(c.budget_tokens_day)}" style="width:120px"></div>
         <div><label>Alert conf. ≥</label><input id="ai-conf" value="${esc(c.min_alert_confidence)}" style="width:80px"></div>
       </div>
@@ -2049,11 +2052,17 @@ async function renderAlerts(){
     <h4 style="margin-top:12px">AI findings</h4><div id="ai-find">${fs.findings&&fs.findings.length?
       `<table><tr><th>Time</th><th>Device</th><th>Sev</th><th>Finding</th><th>Conf</th><th>Verdict</th></tr>`+
       fs.findings.map(f=>`<tr><td class="small">${esc(f.ts)}</td><td>${esc(f.device_name)}</td><td><span class="badge b-${tok(f.severity)}">${esc(f.severity)}</span></td><td>${esc(f.title)}<div class="small muted">${esc(f.body)}${f.evidence_rows&&f.evidence_rows.length?'&nbsp;·&nbsp;evidence: '+f.evidence_rows.map(e=>esc(e.kind)+': '+esc(String(e.message||'').slice(0,80))).join(' | '):''}</div></td><td>${esc(Math.round((f.confidence||0)*100))}%</td><td class="small"><button class="act" onclick="aiVerdict(${f.id},'useful')">useful</button> <button class="act" onclick="aiVerdict(${f.id},'noise')">noise</button>${f.verdict&&f.verdict!=='open'?' <b>'+esc(f.verdict)+'</b>':''}</td></tr>`).join('')+`</table>`
-      :'<p class="muted">No AI findings yet — configure the model pass and wait for a signal digest.</p>'}</div>`;
+      :'<p class="muted">No AI findings yet — configure the model pass and wait for a signal digest.</p>'}</div>
+    <h4 style="margin-top:12px">Weekly fleet story</h4><div class="small">${st&&st.latest_story?
+      `<div class="muted">${esc(st.latest_story.ts)} · ${esc(st.latest_story.model)} · from ${esc(st.latest_story.signals_in)} signals / ${esc(st.latest_story.findings_in)} findings</div><div style="white-space:pre-wrap">${esc(st.latest_story.text)}</div>`
+      :'<span class="muted">none yet — generated on its cadence once the analyst is configured</span>'}</div>
+    ${st?`<div class="small muted" style="margin-top:8px">precision from your verdicts: ${st.stats.precision==null?'no verdicts yet':(Math.round(st.stats.precision*100)+'%')} · useful ${esc(st.stats.useful)} / noise ${esc(st.stats.noise)} · suppressed: ${st.stats.suppressed&&st.stats.suppressed.length?esc(st.stats.suppressed.join(', ')):'none'}</div>`:''}`;
     document.getElementById('ai-save').onclick=async()=>{
       const body={enabled:document.getElementById('ai-en').checked,
         base_url:v('ai-url'),api_key:v('ai-key'),model_fast:v('ai-model'),
-        pass_schedule:v('ai-sched'),budget_tokens_day:parseInt(v('ai-budget'))||200000,
+        model_deep:v('ai-deep'),
+        pass_schedule:v('ai-sched'),story_schedule:v('ai-story'),
+        budget_tokens_day:parseInt(v('ai-budget'))||200000,
         min_alert_confidence:parseFloat(v('ai-conf'))};
       try{await api('/analyst/config',{method:'PUT',body:JSON.stringify(body)});toast('AI config saved');}
       catch(e){toast('AI config rejected: '+(e.message||e),true);}

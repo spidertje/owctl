@@ -413,6 +413,7 @@ _DEFAULT_CFG = {
     "model_fast": "",
     "model_deep": "",
     "pass_schedule": "never",      # never|daily|weekly — model pass cadence
+    "story_schedule": "weekly",    # never|daily|weekly — Phase 3 narrative cadence
     "budget_tokens_day": 200000,   # hard daily token budget for all passes
     "min_alert_confidence": 0.7,   # HIGH/CRITICAL findings push at >= this
 }
@@ -494,6 +495,8 @@ def validate_analyst_cfg(d: dict) -> dict:
     out["model_deep"] = str(out.get("model_deep") or "").strip()[:100]
     if out["pass_schedule"] not in ("never", "daily", "weekly"):
         raise ValueError("pass_schedule must be never|daily|weekly")
+    if out["story_schedule"] not in ("never", "daily", "weekly"):
+        raise ValueError("story_schedule must be never|daily|weekly")
     try:
         out["budget_tokens_day"] = max(1000, min(int(out["budget_tokens_day"]), 2_000_000))
     except (TypeError, ValueError):
@@ -629,8 +632,33 @@ _SYS_PROMPT = (
     "Rules: at most 5 findings; every finding MUST cite one or more of the "
     "given numeric signal ids in evidence — findings without real evidence "
     "are thrown away; do not invent facts beyond the signals; body <= 300 "
-    "chars; if nothing is worth reporting use findings=[]."
+    "chars; if nothing is worth reporting use findings=[]. When signals from "
+    "different devices or kinds line up in time, prefer ONE correlated finding "
+    "citing all involved ids over several separate ones, and say what caused "
+    "what in the body."
 )
+
+
+# ── Phase 3: verdict-driven precision gate ────────────────────────────────
+# A dedup_key whose findings keep getting marked 'noise' stops being inserted.
+# One useful verdict halves the count's weight; one more useful than that and
+# the key is fully back. Conservative on purpose: a single noise verdict
+# never silences a key.
+NOISE_MIN = 2
+
+
+def finding_verdict_counts(dk: str) -> dict:
+    rows = owctl.q("SELECT verdict, COUNT(*) AS n FROM ai_findings "
+                   "WHERE dedup_key=? GROUP BY verdict", (dk,))
+    out = {"useful": 0, "noise": 0}
+    for r in rows:
+        if r["verdict"] in out:
+            out[r["verdict"]] += r["n"]
+    return out
+
+
+def _key_suppressed(counts: dict) -> bool:
+    return counts["noise"] >= NOISE_MIN and counts["noise"] > 2 * counts["useful"]
 
 
 def analyst_ai_tick() -> dict:
@@ -672,12 +700,15 @@ def analyst_ai_tick() -> dict:
     by_id = {r["id"]: r for r in rows}
     now = owctl.now()
     dedup_cut = (datetime.now(timezone.utc) - _td(days=7)).strftime("%Y-%m-%d %H:%M:%S")
-    inserted, dupes, alerted = 0, 0, 0
+    inserted, dupes, alerted, suppressed = 0, 0, 0, 0
     for f in kept:
         dk = f["title"].lower()[:100]
         if owctl.q("SELECT 1 FROM ai_findings WHERE dedup_key=? AND ts >= ? LIMIT 1",
                    (dk, dedup_cut)):
             dupes += 1
+            continue
+        if _key_suppressed(finding_verdict_counts(dk)):
+            suppressed += 1
             continue
         dev_id, dev_name = None, "fleet"
         for e in f["evidence"]:
@@ -704,7 +735,7 @@ def analyst_ai_tick() -> dict:
             alerted += 1
     return {"signals_in": len(rows), "kept": len(kept), "dropped": dropped,
             "inserted": inserted, "dupes": dupes, "alerted": alerted,
-            "tokens": res["usage"]}
+            "suppressed": suppressed, "tokens": res["usage"]}
 
 
 # ── Phase 2 API surface ───────────────────────────────────────────────────
@@ -780,3 +811,101 @@ async def api_analyst_verdict(request: Request):
         raise owctl.HTTPException(status_code=404, detail="finding not found")
     owctl.execute("UPDATE ai_findings SET verdict=? WHERE id=?", (verdict, fid))
     return {"ok": True, "id": fid, "verdict": verdict}
+
+
+# ── Phase 3: weekly fleet story + measured precision ──────────────────────
+
+_STORY_SYS = (
+    "You are the fleet storyteller for an owctl-managed OpenWrt network. You "
+    "receive one week of detected signals and analyst findings as JSON. Write "
+    "a concise plain-text narrative (max 600 chars) for the network owner: "
+    "overall health, the most interesting cross-device or timing "
+    "correlations, and what to watch next week. Name devices. No markdown, "
+    "no invented facts beyond the input, no action proposals."
+)
+
+
+def analyst_story_tick() -> dict:
+    """Scheduler hook for the Phase 3 narrative pass. Prefers model_deep
+    when configured; every gate mirrors the findings pass (env floor, budget,
+    cadence slot burned only on a real call). Story output is untrusted text:
+    it is stored as-is and MUST be escaped at every render site."""
+    logger = logging.getLogger("owctl")
+    if not analyst_enabled():
+        return {"skipped": "OWCTL_AI_ENABLED != 1"}
+    cfg = analyst_cfg()
+    if not cfg["enabled"]:
+        return {"skipped": "disabled in config"}
+    model = cfg["model_deep"] or cfg["model_fast"]
+    if cfg["story_schedule"] == "never" or not cfg["base_url"] or not model:
+        return {"skipped": "story not configured"}
+    last = int(owctl.get_setting("analyst_story_last_ts", "0") or "0")
+    if not owctl.digest_should_fire(cfg["story_schedule"], last):
+        return {"skipped": "cadence"}
+    if tokens_used_today() >= cfg["budget_tokens_day"]:
+        return {"skipped": "token budget"}
+    cutoff = (datetime.now(timezone.utc) - _td(days=7)).strftime("%Y-%m-%d %H:%M:%S")
+    sigs = owctl.q("SELECT device_name, kind, COUNT(*) AS n FROM ai_digest "
+                   "WHERE ts >= ? GROUP BY device_name, kind ORDER BY n DESC LIMIT 40",
+                   (cutoff,))
+    finds = owctl.q("SELECT severity, title, verdict, device_name FROM ai_findings "
+                    "WHERE ts >= ? ORDER BY ts DESC LIMIT 40", (cutoff,))
+    if not sigs and not finds:
+        return {"skipped": "no material"}
+    owctl.set_setting("analyst_story_last_ts", str(int(time.time())))
+    payload = {"signals": [dict(r) for r in sigs], "findings": [dict(r) for r in finds]}
+    res = model_chat(cfg, model, [
+        {"role": "system", "content": _STORY_SYS},
+        {"role": "user", "content": json.dumps(payload)},
+    ], max_tokens=900)
+    if not res["ok"]:
+        logger.warning("analyst story pass failed: %s", res["error"])
+        return {"error": res["error"]}
+    _tokens_add(res["usage"])
+    text = (res["content"] or "").strip()
+    if text.startswith("```"):
+        text = text.strip("`").lstrip("text").strip()
+    text = text[:1500]
+    if not text:
+        return {"signals_in": len(sigs), "findings_in": len(finds), "empty": True}
+    now = owctl.now()
+    owctl.execute("INSERT INTO ai_stories(ts,model,text,signals_in,findings_in) "
+                  "VALUES(?,?,?,?,?)", (now, model, text, len(sigs), len(finds)))
+    log_id = owctl.execute(
+        "INSERT INTO alert_log(ts,device,severity,rule_id,message,channels) "
+        "VALUES(?,?,?,?,?,?)",
+        (now, "fleet", "INFO", "analyst-story", "Weekly fleet story — " + text[:400], ""))
+    used = push_text("owctl weekly fleet story:\n" + text)
+    owctl.execute("UPDATE alert_log SET channels=? WHERE id=?", (",".join(used), log_id))
+    return {"signals_in": len(sigs), "findings_in": len(finds), "stored": True,
+            "tokens": res["usage"]}
+
+
+def analyst_precision() -> dict:
+    """Measured precision from user verdicts: fleet-wide plus per dedup_key,
+    with the keys currently suppressed by the precision gate."""
+    rows = owctl.q("SELECT dedup_key, "
+                   "SUM(CASE WHEN verdict='useful' THEN 1 ELSE 0 END) AS u, "
+                   "SUM(CASE WHEN verdict='noise' THEN 1 ELSE 0 END) AS n "
+                   "FROM ai_findings WHERE verdict IN ('useful','noise') "
+                   "GROUP BY dedup_key")
+    keys, suppressed, tot_u, tot_n = [], [], 0, 0
+    for r in rows:
+        u, n = int(r["u"] or 0), int(r["n"] or 0)
+        tot_u, tot_n = tot_u + u, tot_n + n
+        keys.append({"dedup_key": r["dedup_key"], "useful": u, "noise": n})
+        if _key_suppressed({"useful": u, "noise": n}):
+            suppressed.append(r["dedup_key"])
+    verdicts = tot_u + tot_n
+    return {"useful": tot_u, "noise": tot_n,
+            "precision": round(tot_u / verdicts, 3) if verdicts else None,
+            "keys": keys, "suppressed": suppressed}
+
+
+@owctl.app.get("/api/analyst/stats")
+def api_analyst_stats(request: Request):
+    story = owctl.q("SELECT * FROM ai_stories ORDER BY ts DESC LIMIT 1")
+    prec = analyst_precision()
+    return {"stats": prec,
+            "latest_story": story[0] if story else None,
+            "suppressed_keys": prec["suppressed"]}

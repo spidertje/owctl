@@ -139,6 +139,7 @@ def _prune_retention():
         pruned["seen_signatures"] = keep("seen_signatures", "OWCTL_ANALYST_SIG_KEEP_DAYS",
                                          90, ts_col="last_ts")
         pruned["ai_findings"] = keep("ai_findings", "OWCTL_AI_FINDINGS_KEEP_DAYS", 120)
+        pruned["ai_stories"] = keep("ai_stories", "OWCTL_AI_STORIES_KEEP_DAYS", 90)
         # sessions: purge tokens past their exp (before this, sessions were
         # revoked only on logout/password-change — abandoned tokens lingered).
         # Logged separately: this is a purge count, not a keep-days entry.

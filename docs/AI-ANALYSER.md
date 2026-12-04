@@ -1,13 +1,18 @@
 # AI log analyser — design doc
 
-Status: **Phases 1–2 implemented** — `owctl/analyst.py` (S1 deterministic
-digest + S2 model pass + citation gate), pinned by `tests/checks_analyst.py`,
-live-tested by `scripts/smoke_analyst.py`. Phase 3 (correlation, deep pass)
-remains design-only. Server floor: `OWCTL_AI_ENABLED=1`; signal-digest push
-cadence `OWCTL_AI_SIGNAL=never|daily|weekly` (default `never`), burst threshold
+Status: **Phases 1–3 implemented** — `owctl/analyst.py` (S1 deterministic
+digest + S2 model pass + citation gate + Phase 3 precision gate & weekly
+fleet story), pinned by `tests/checks_analyst.py`, live-tested by
+`scripts/smoke_analyst.py`. The "deep second pass with different context"
+stays deferred (see §10) — correlation is prompt-guided within budget.
+Server floor: `OWCTL_AI_ENABLED=1`; signal-digest push cadence
+`OWCTL_AI_SIGNAL=never|daily|weekly` (default `never`), burst threshold
 `OWCTL_AI_BURST_MIN` (default 8), retention `OWCTL_AI_DIGEST_KEEP_DAYS` /
-`OWCTL_ANALYST_SIG_KEEP_DAYS` / `OWCTL_AI_FINDINGS_KEEP_DAYS`. Read surfaces:
-`GET /api/analyst/signals`, `GET /api/analyst/findings`, `GET /api/analyst/config`.
+`OWCTL_ANALYST_SIG_KEEP_DAYS` / `OWCTL_AI_FINDINGS_KEEP_DAYS` /
+`OWCTL_AI_STORIES_KEEP_DAYS`. Read surfaces:
+`GET /api/analyst/signals`, `GET /api/analyst/findings`, `GET /api/analyst/config`,
+`GET /api/analyst/stats` (measured precision + latest story). Measurement CLI:
+`scripts/analyst_precision.py` (`--golden out.json` dumps the replay corpus).
 
 ## 1. What this is, in one sentence
 
@@ -154,7 +159,9 @@ floor** — the UI can never switch on what the operator switched off.
                                       // machinery; legacy plaintext self-migrates)
  "model_fast": "…","model_deep": "",
  "pass_schedule": "daily",         // never|daily|weekly
- "budget_tokens_day": 200000,      // hard daily token budget (settings counter)
+ "story_schedule": "weekly",       // weekly narrative (model_deep||model_fast)
+ "budget_tokens_day": 200000,      // hard daily token budget (settings counter;
+                                      // story pass draws from the same budget)
  "min_alert_confidence": 0.7}      // HIGH/CRITICAL findings push at >= this
 ```
 
@@ -206,6 +213,27 @@ runs. Model output is untrusted input: schema-validated, citation-gated
 3. **Phase 3 — correlation & narrative.** Cross-source hypotheses ("config
    change on AP → 4 min later three clients drop"), weekly fleet stories.
    Ships against golden set + measured precision.
+
+### Phase 3 as shipped
+
+- **Precision gate (feedback → noise control).** Useful/noise verdicts are
+  counted per `dedup_key`: a key with >= `NOISE_MIN` (2) noise verdicts AND
+  noise > 2x useful is *suppressed* — future passes skip inserting it
+  (counted as `suppressed` in the tick result). One noise verdict never
+  silences anything; two useful reopens. Measured precision + suppressed
+  keys are surfaced at `GET /api/analyst/stats` and under the dashboard
+  findings table.
+- **Weekly fleet story.** `analyst_story_tick()` (scheduler step 4c, own
+  guard): 7-day signal aggregates + open findings -> one <=600-char plain
+  narrative by `model_deep` (fallback `model_fast`), stored in `ai_stories`,
+  pushed at INFO (`rule=analyst-story`). Story text is untrusted model
+  output: rendered only through `esc()` (smoke + jsdom harness pin the XSS
+  sink). Cadence `story_schedule` (default weekly), same env/cfg/budget
+  gates as the findings pass; tokens draw from the same daily budget.
+- **Golden set.** `scripts/analyst_precision.py --golden out.json` dumps the
+  digest corpus + findings + measured precision for offline replay when
+  tuning prompts or swapping models. The planted-incident golden fixtures
+  from §7 remain the pre-ship gate for model swaps (not yet authored).
 
 ## 10. Open questions (deliberately undecided)
 

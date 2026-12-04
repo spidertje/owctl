@@ -563,6 +563,9 @@ set_analyst_cfg = _analystmod.set_analyst_cfg
 analyst_cfg_public = _analystmod.analyst_cfg_public
 validate_analyst_cfg = _analystmod.validate_analyst_cfg
 validate_model_findings = _analystmod.validate_model_findings
+analyst_story_tick = _analystmod.analyst_story_tick
+analyst_precision = _analystmod.analyst_precision
+finding_verdict_counts = _analystmod.finding_verdict_counts
 _owctl_sys.modules.pop('owctl.sweep', None)
 _sweepmod = _owctl_il.import_module('owctl.sweep')
 parse_spec = _sweepmod.parse_spec

@@ -83,6 +83,12 @@ def _scheduler():
             owctl.analyst_ai_tick()
         except Exception as e:
             logger.warning("scheduler cycle %d: analyst AI pass failed: %s", cycle, e)
+        # 4c) Phase 3 narrative story pass — also its own guard, a story
+        # failure must not suppress the findings pass or the digest.
+        try:
+            owctl.analyst_story_tick()
+        except Exception as e:
+            logger.warning("scheduler cycle %d: analyst story pass failed: %s", cycle, e)
         # 5) sleep until the next cycle, measured from the CYCLE START
         #    (monotonic): a slow audit pass shortens the sleep instead of
         #    stretching the interval, so the configured audit_interval_min

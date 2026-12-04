@@ -307,6 +307,81 @@ check("legacy plaintext self-migrates on first read",
 check("PUT response still exposes no api_key",
       "api_key" not in owctl.analyst_cfg_public() and owctl.analyst_cfg_public()["api_key_set"])
 
+# ── 13. Phase 3: precision gate, story pass, stats ────────────────────────
+check("suppression decision pure (2 noise / 0 useful)", an._key_suppressed({"useful": 0, "noise": 2}) is True)
+check("suppression decision pure (2 noise / 1 useful)", an._key_suppressed({"useful": 1, "noise": 2}) is False)
+check("suppression decision pure (1 noise)", an._key_suppressed({"useful": 0, "noise": 1}) is False)
+check("suppression decision pure (3 noise / 1 useful)", an._key_suppressed({"useful": 1, "noise": 3}) is True)
+
+# seed two OLD 'noise'-judged rows for the §10 stub's title AND age the live
+# §10 row out of the 7-day dedup window — so what stops the re-insert is the
+# verdict gate, not dedup (the real production flow: window expires, model
+# re-proposes, the owner's earlier 'noise' verdicts suppress it)
+_old_ts = "2020-01-01 00:00:00"
+owctl.execute("UPDATE ai_findings SET ts=? WHERE dedup_key='real signal cluster'", (_old_ts,))
+for _ in range(2):
+    owctl.execute("INSERT INTO ai_findings(ts,device_id,device_name,severity,title,"
+                  "body,evidence,confidence,model,dedup_key,verdict) "
+                  "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                  (_old_ts, None, "fleet", "HIGH", "Real signal cluster", "old",
+                   "[]", 0.9, "stub-model", "real signal cluster", "noise"))
+owctl.set_setting("analyst_ai_last_ts", "0")
+owctl.set_setting(an._tokens_key(), "0")
+_srv3 = http.server.HTTPServer(("127.0.0.1", 0), _Stub)
+threading.Thread(target=_srv3.serve_forever, daemon=True).start()
+owctl.set_analyst_cfg({"base_url": f"http://127.0.0.1:{_srv3.server_address[1]}/v1",
+                       "model_fast": "stub-model", "model_deep": "stub-deep",
+                       "pass_schedule": "daily", "story_schedule": "weekly",
+                       "budget_tokens_day": 50000})
+res5 = owctl.analyst_ai_tick()
+_srv3.shutdown()
+check("verdict-suppressed key: kept but not inserted",
+      res5.get("suppressed") == 1 and res5.get("inserted") == 0, str(res5))
+
+# precision measured from verdicts
+prec = owctl.analyst_precision()
+check("precision counts useful+noise and flags the suppressed key",
+      prec["noise"] >= 2 and "real signal cluster" in prec["suppressed"]
+      and isinstance(prec["precision"], float) and 0.0 <= prec["precision"] <= 1.0, str(prec))
+
+# story pass: plain-text reply, prefers model_deep
+class _StubTxt(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        body = _json.dumps({"choices": [{"message": {"content":
+                        "Fleet quiet; AP-1 drops correlate with client renewals."}}],
+                            "usage": {"total_tokens": 77}}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *a):
+        pass
+
+_srv4 = http.server.HTTPServer(("127.0.0.1", 0), _StubTxt)
+threading.Thread(target=_srv4.serve_forever, daemon=True).start()
+owctl.set_analyst_cfg({"base_url": f"http://127.0.0.1:{_srv4.server_address[1]}/v1",
+                       "model_fast": "stub-model", "model_deep": "stub-deep",
+                       "pass_schedule": "never", "story_schedule": "weekly",
+                       "budget_tokens_day": 50000})
+sres = owctl.analyst_story_tick()
+_srv4.shutdown()
+check("story pass stored", sres.get("stored") is True, str(sres))
+stor = owctl.q("SELECT * FROM ai_stories")
+check("story used model_deep and kept the text",
+      len(stor) == 1 and stor[0]["model"] == "stub-deep" and "AP-1" in stor[0]["text"], str(stor))
+al_st = owctl.q("SELECT * FROM alert_log WHERE rule_id='analyst-story'")
+check("story pushed as INFO analyst-story", len(al_st) == 1 and al_st[0]["severity"] == "INFO", str(al_st))
+check("story cadence gate", owctl.analyst_story_tick().get("skipped") == "cadence")
+owctl.set_analyst_cfg({"story_schedule": "never", "base_url": "http://127.0.0.1:1/v1",
+                       "model_fast": "stub-model"})
+check("story_schedule=never disables", owctl.analyst_story_tick().get("skipped") == "story not configured")
+
+sroute = tc.get("/api/analyst/stats")
+check("stats route: stats + latest story",
+      sroute.status_code == 200 and "precision" in sroute.json()["stats"]
+      and sroute.json()["latest_story"], str(sroute.text[:160]))
+
 # ── surface ───────────────────────────────────────────────────────────────
 check("hasattr owctl.analyst_* attached",
       all(hasattr(owctl, n) for n in ("analyst_signal_tick", "analyst_cycle", "normalize_sig")))

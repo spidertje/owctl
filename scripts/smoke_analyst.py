@@ -44,7 +44,17 @@ class ModelMock(BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length") or 0)
         payload = json.loads(self.rfile.read(n).decode(errors="replace") or "{}")
         model_calls.append(payload)
-        user = payload.get("messages", [{}])[-1].get("content", "[]")
+        msgs = payload.get("messages", [])
+        if "storyteller" in (msgs[0].get("content", "") if msgs else ""):
+            body = json.dumps({"choices": [{"message": {"content":
+                            "Weekly narrative: stub sees repeated widget signatures and one "
+                            "resolved port conflict; fleet otherwise quiet."}}],
+                               "usage": {"total_tokens": 120}}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers(); self.wfile.write(body)
+            return
+        user = msgs[-1].get("content", "[]")
         ids = [int(x) for x in re.findall(r'"id":\s*(\d+)', user)]
         reply = {"findings": [{"title": "Smoke: correlated error signatures",
                                "body": "stub model: repeated widget-explosion signatures",
@@ -184,12 +194,32 @@ try:
         ok_verdict = False
         print("DIAG verdict HTTP", e.code)
 
+    # Phase 3: story pass runs right after the findings pass in the same cycle;
+    # the verdict above must show up in the measured-precision stats.
+    stats = None
+    s_deadline = time.time() + 60
+    while time.time() < s_deadline:
+        try:
+            req = urllib.request.Request("https://127.0.0.1:18443/api/analyst/stats", headers=hdrs)
+            with urllib.request.urlopen(req, context=ctx, timeout=5) as r:
+                stats = json.loads(r.read().decode())
+        except Exception:
+            stats = None
+        if stats and stats.get("latest_story"):
+            break
+        time.sleep(5)
+    ok_story = bool(stats and stats.get("latest_story")
+                    and "Weekly narrative" in stats["latest_story"].get("text", ""))
+    ok_precision = bool(stats and stats.get("stats", {}).get("noise", 0) >= 1
+                        and stats["stats"].get("useful") == 0)
+
     checks = [("signals", ok_signals), ("enabled flag", ok_enabled), ("ntfy digest", ntfy_hit),
               ("config PUT round-trip", ok_put), ("public URL refused 400", ok_lan_refused),
               ("config GET masked+gated", ok_cfg_get), ("model probe", ok_probe),
               ("model saw digest evidence ids", saw_evidence_ids),
               ("model-pass finding stored", ok_finding), ("finding evidence resolves", ok_evidence),
-              ("AI finding pushed to ntfy", ok_ai_push), ("verdict POST", ok_verdict)]
+              ("AI finding pushed to ntfy", ok_ai_push), ("verdict POST", ok_verdict),
+              ("story pass stored + escaped", ok_story), ("measured precision from verdict", ok_precision)]
     npass = sum(1 for _, ok in checks if ok)
     print("model calls stubbed:", len(model_calls), "| ntfy pushes:", len(received))
     for label, ok in checks:

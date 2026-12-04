@@ -301,6 +301,9 @@ def init_db():
         device_name TEXT DEFAULT '', severity TEXT, title TEXT, body TEXT DEFAULT '',
         evidence TEXT DEFAULT '[]', confidence REAL DEFAULT 0, model TEXT DEFAULT '',
         dedup_key TEXT DEFAULT '', verdict TEXT DEFAULT 'open')""")
+    execute("""CREATE TABLE IF NOT EXISTS ai_stories(
+        id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, model TEXT DEFAULT '',
+        text TEXT, signals_in INTEGER DEFAULT 0, findings_in INTEGER DEFAULT 0)""")
 
 
 def log_action(device, action, detail='', ok=None, error=''):
