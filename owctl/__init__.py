@@ -566,6 +566,19 @@ validate_model_findings = _analystmod.validate_model_findings
 analyst_story_tick = _analystmod.analyst_story_tick
 analyst_precision = _analystmod.analyst_precision
 finding_verdict_counts = _analystmod.finding_verdict_counts
+_owctl_sys.modules.pop('owctl.radius', None)
+_radiusmod = _owctl_il.import_module('owctl.radius')
+radius_cfg = _radiusmod.radius_cfg
+set_radius_cfg = _radiusmod.set_radius_cfg
+radius_cfg_public = _radiusmod.radius_cfg_public
+validate_radius_cfg = _radiusmod.validate_radius_cfg
+_radius_conn = _radiusmod._radius_conn
+radius_probe = _radiusmod.radius_probe
+normalize_radius_user = _radiusmod.normalize_radius_user
+reject_burst_counts = _radiusmod.reject_burst_counts
+radius_unknown_nas = _radiusmod.radius_unknown_nas
+_add_radius_finding = _radiusmod._add_radius_finding
+radius_poll = _radiusmod.radius_poll
 _owctl_sys.modules.pop('owctl.sweep', None)
 _sweepmod = _owctl_il.import_module('owctl.sweep')
 parse_spec = _sweepmod.parse_spec

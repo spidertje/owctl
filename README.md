@@ -259,6 +259,29 @@ The newer endpoints treat the whole fleet as a single logical device:
 - **Station/clone integration** — `POST /api/devices/{did}/wifi-clone` accepts
   `"roam": true` to apply roaming options to the cloned interfaces on the target.
 
+## WLAN identity telemetry (FreeRADIUS, P1)
+
+When a FreeRADIUS 3.2 server (schema in its MariaDB) fronts the Wi-Fi, owctl
+can watch it **read-only**: it never touches auth, it only SELECTs.
+`owctl/radius.py` polls `radpostauth` (watermarked) and `radacct` and emits
+findings into `radius_findings`: first-seen Wi-Fi identities (MEDIUM),
+auth-failure storms per identity (HIGH), and accounting from NAS IPs that
+are not registered owctl devices (LOW). Findings feed the normal alert
+channels via `fire_alert` under the pseudo-device name `freeradius`.
+
+- `GET/PUT /api/radius/config` — host/port/user/database + password
+  (encrypted at rest, `enc.v1.`; empty in a PUT keeps the stored one),
+  thresholds, enabled flag. DB host must resolve private/LAN
+  (`OWCTL_RADIUS_ALLOW_CLOUD=1` vetoes). PUT/probe/poll are admin-only.
+- `POST /api/radius/config/test` — connect + verify the stock schema tables.
+- `POST /api/radius/poll` — run one poll now (scheduler does it each cycle).
+- `GET /api/radius/status` · `GET /api/radius/findings` ·
+  `GET /api/radius/sessions` (open sessions straight from `radacct`) ·
+  `GET /api/radius/authlog` (recent decisions from `radpostauth`).
+
+P1 is telemetry only: identity provisioning (radcheck/radreply, VLAN reply
+attributes) and quarantine actions are later phases.
+
 ## Testing
 
 A self-contained end-to-end harness (`tests/test_e2e.py`) stands up an in-process

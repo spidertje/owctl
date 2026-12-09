@@ -89,6 +89,13 @@ def _scheduler():
             owctl.analyst_story_tick()
         except Exception as e:
             logger.warning("scheduler cycle %d: analyst story pass failed: %s", cycle, e)
+        # 4d) FreeRADIUS telemetry poll (read-only; returns fast when the
+        # radius config is disabled). Own guard: a MariaDB hiccup must never
+        # suppress the analyst passes or the digest.
+        try:
+            owctl.radius_poll()
+        except Exception as e:
+            logger.warning("scheduler cycle %d: radius poll failed: %s", cycle, e)
         # 5) sleep until the next cycle, measured from the CYCLE START
         #    (monotonic): a slow audit pass shortens the sleep instead of
         #    stretching the interval, so the configured audit_interval_min

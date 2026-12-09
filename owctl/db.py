@@ -304,6 +304,12 @@ def init_db():
     execute("""CREATE TABLE IF NOT EXISTS ai_stories(
         id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, model TEXT DEFAULT '',
         text TEXT, signals_in INTEGER DEFAULT 0, findings_in INTEGER DEFAULT 0)""")
+    execute("""CREATE TABLE IF NOT EXISTS radius_seen(
+        subject TEXT PRIMARY KEY, first_seen TEXT, last_seen TEXT)""")
+    execute("""CREATE TABLE IF NOT EXISTS radius_findings(
+        id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, rule_id TEXT, subject TEXT,
+        severity TEXT, message TEXT, detail TEXT, last_seen TEXT,
+        UNIQUE(rule_id, subject))""")
 
 
 def log_action(device, action, detail='', ok=None, error=''):
