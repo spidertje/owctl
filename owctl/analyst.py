@@ -299,7 +299,7 @@ def push_text(text: str) -> list:
         req.add_header("Content-Type", "application/json" if isinstance(data, dict) else "text/plain")
         for k, v in (headers or {}).items():
             req.add_header(k, v)
-        with urllib.request.urlopen(req, timeout=10) as resp:
+        with owctl.safe_urlopen(req, timeout=10) as resp:
             resp.read()
     try:
         nf = ch.get("ntfy") or {}
@@ -562,7 +562,7 @@ def model_chat(cfg: dict, model: str, messages: list, max_tokens: int = 1200,
             req.add_header("Content-Type", "application/json")
             if cfg.get("api_key"):
                 req.add_header("Authorization", "Bearer " + cfg["api_key"])
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
+            with owctl.safe_urlopen(req, timeout=timeout) as resp:
                 data = json.loads(resp.read().decode(errors="replace"))
             choices = data.get("choices") or []
             if not choices:
@@ -774,7 +774,7 @@ async def api_analyst_config_test(request: Request):
             req = urllib.request.Request(cfg["base_url"] + "/models")
             if cfg.get("api_key"):
                 req.add_header("Authorization", "Bearer " + cfg["api_key"])
-            with urllib.request.urlopen(req, timeout=10) as resp:
+            with owctl.safe_urlopen(req, timeout=10) as resp:
                 data = json.loads(resp.read().decode(errors="replace"))
             models = [str(m.get("id", "")) for m in (data.get("data") or [])][:30]
             return {"ok": True, "models": models}

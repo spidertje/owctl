@@ -771,6 +771,7 @@ TAG_RE = _cronmanmod.TAG_RE
 _owctl_sys.modules.pop('owctl.maintenance', None)
 _maintenancemod = _owctl_il.import_module('owctl.maintenance')
 _prune_backup_copies = _maintenancemod._prune_backup_copies
+safe_urlopen = _maintenancemod.safe_urlopen
 _db_backup = _maintenancemod._db_backup
 _prune_retention = _maintenancemod._prune_retention
 _owctl_sys.modules.pop('owctl.scheduler', None)

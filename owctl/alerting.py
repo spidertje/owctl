@@ -205,7 +205,7 @@ def fire_alert(dev, finding):
             req = urllib.request.Request(
                 f"https://api.telegram.org/bot{tg['token']}/sendMessage", data=payload,
                 headers={"Content-Type": "application/json"})
-            with urllib.request.urlopen(req, timeout=20) as r:
+            with owctl.safe_urlopen(req, timeout=20) as r:
                 r.read()
             used.append("telegram")
         except Exception as e:
@@ -218,7 +218,7 @@ def fire_alert(dev, finding):
             payload = json.dumps({"ts": owctl.now(), "device": dev["name"], "host": dev["host"], **finding}).encode()
             req = urllib.request.Request(wh["url"], data=payload,
                                          headers={"Content-Type": "application/json"})
-            with urllib.request.urlopen(req, timeout=20) as r:
+            with owctl.safe_urlopen(req, timeout=20) as r:
                 r.read()
             used.append("webhook")
         except Exception as e:
@@ -235,7 +235,7 @@ def fire_alert(dev, finding):
                     f"{server}/{nf['topic']}", data=payload,
                     headers={"Content-Type": "text/plain",
                              "Title": f"owctl [{finding['severity']}] {dev['name']}"})
-                with urllib.request.urlopen(req, timeout=20) as r:
+                with owctl.safe_urlopen(req, timeout=20) as r:
                     r.read()
                 used.append("ntfy")
             except Exception as e:
@@ -249,7 +249,7 @@ def fire_alert(dev, finding):
             req = urllib.request.Request(
                 "https://api.pushover.net/1/messages.json", data=payload,
                 headers={"Content-Type": "application/x-www-form-urlencoded"})
-            with urllib.request.urlopen(req, timeout=20) as r:
+            with owctl.safe_urlopen(req, timeout=20) as r:
                 r.read()
             used.append("pushover")
         except Exception as e:
@@ -261,7 +261,7 @@ def fire_alert(dev, finding):
             req = urllib.request.Request(
                 dc["webhook_url"], data=payload,
                 headers={"Content-Type": "application/json"})
-            with urllib.request.urlopen(req, timeout=20) as r:
+            with owctl.safe_urlopen(req, timeout=20) as r:
                 r.read()
             used.append("discord")
         except Exception as e:

@@ -959,13 +959,13 @@ def apply_pending_for(dev):
     return {"device": dev["name"], "ok": True, "applied": applied}
 
 
-def _run_ssh(dev, cmd, action, detail, ok_msg):
+def _run_ssh(dev, cmd, action, detail, ok_msg, timeout=300):
     """SSH-gated helper: run one command block on the device, log the action."""
     if dev["access"] != "ssh":
         raise HTTPException(400, f"{action} requires SSH access on this device")
     c = owctl._ssh_connect(dev)
     try:
-        out, err, status = owctl._exec_capture(c, cmd, timeout=300)
+        out, err, status = owctl._exec_capture(c, cmd, timeout=timeout)
         if status != 0:
             raise RuntimeError(f"{ok_msg} failed on {dev['name']}: exit {status} {(err or out).strip()[:200]}")
     finally:

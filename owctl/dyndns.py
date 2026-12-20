@@ -45,7 +45,7 @@ def _ddns_apply(dev, st):
                                      dom=extra.get("dom") or "")
             req = urllib.request.Request(url, method="POST" if prov.get("json_body") else "GET",
                                          headers={"User-Agent": "owctl-dyndns/1.0"})
-            with urllib.request.urlopen(req, timeout=15) as resp:
+            with owctl.safe_urlopen(req, timeout=15) as resp:
                 body = resp.read().decode(errors="replace").strip().lower()
             ok = prov["ok"].lower() in body
             result = "ok" if ok else f"bad response: {body[:80]}"

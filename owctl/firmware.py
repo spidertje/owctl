@@ -27,7 +27,7 @@ def parse_os_release(os_release_text: str, board_text: str) -> dict:
 
 def _http_json(url: str) -> dict:
     req = urllib.request.Request(url, method="GET")
-    with urllib.request.urlopen(req, timeout=30) as resp:
+    with owctl.safe_urlopen(req, timeout=30) as resp:
         data = resp.read()
     return json.loads(data.decode("utf-8"))
 
@@ -114,7 +114,12 @@ def do_firmware_upgrade(dev: dict, image_url: str, apply: bool = True) -> dict:
     script_parts.append("fi")
     script = "\n".join(script_parts)
     try:
-        owctl._run_ssh(dev, script, timeout=600)
+        # NOTE(audit): the old call passed timeout=600 with none of the
+        # required audit fields — a TypeError that made this endpoint always
+        # report ok:False. _run_ssh now takes an explicit timeout again.
+        owctl._run_ssh(dev, script, "firmware",
+                       f"sysupgrade stage url={image_url[:120]}",
+                       "sysupgrade stage", timeout=600)
     except Exception as e:
         return {"ok": False, "error": str(e)}
     owctl.set_pending(dev, "firmware", apply)

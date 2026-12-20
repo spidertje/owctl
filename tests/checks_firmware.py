@@ -259,6 +259,30 @@ check("observer allowed: GET /api/firmware/parity", ok, f"status={resp.status_co
 # Restore ALLOW_OPEN
 os.environ["OWCTL_ALLOW_OPEN"] = "1"
 
+# ── do_firmware_upgrade actually stages (audit regression: it called
+#    _run_ssh(dev, script, timeout=600) — a signature _run_ssh never had, so
+#    the endpoint ALWAYS returned ok:False via TypeError) ──
+import unittest.mock as _mk
+import owctl.audit as _audit_fw
+_fw_dev = {"id": 999, "name": "fwstage", "host": "10.60.0.1", "access": "ssh",
+           "ssh_port": 22, "ssh_user": "root", "ssh_password": "", "key_path": ""}
+_seen_cmds = []
+def _cap(c, cmd, timeout=None):
+    _seen_cmds.append((cmd, timeout))
+    return ("", "", 0)
+with _mk.patch.object(owctl, "_ssh_connect", lambda d: _mk.MagicMock()), \
+     _mk.patch.object(owctl, "_exec_capture", _cap), \
+     _mk.patch.object(owctl, "_run_ssh", _audit_fw._run_ssh):
+    # NOTE: owctl.do_firmware_upgrade is stubbed earlier in this file, so the
+    # real module function must be called to exercise the fixed call site.
+    import owctl.firmware as _fwmod
+    _fwres = _fwmod.do_firmware_upgrade(
+        _fw_dev, "https://sysupgrade.attended-systemu.de/x/y/z.bin", apply=False)
+check("sysupgrade stage succeeds (was always-fail TypeError)",
+      _fwres.get("ok") is True, str(_fwres))
+check("sysupgrade stage keeps its 600s timeout",
+      bool(_seen_cmds) and _seen_cmds[-1][1] == 600, str(_seen_cmds[-1:]))
+
 print(f"\n=== SUMMARY ===\n{sum(1 for _, ok, _ in CHECKS if ok)}/{len(CHECKS)} checks passed")
 failed = [n for n, ok, _ in CHECKS if not ok]
 if failed:

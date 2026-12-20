@@ -56,6 +56,18 @@ def _prune_backup_copies():
     return removed
 
 
+def safe_urlopen(req, timeout=10, context=None):
+    """B310 guard: every outbound urllib call goes through here so a
+    config-supplied URL can never smuggle a non-http(s) scheme
+    (file://, ftp://, custom handlers). Accepts a URL string or Request."""
+    url = req if isinstance(req, str) else getattr(req, "full_url", "")
+    if urllib.parse.urlsplit(str(url)).scheme not in ("http", "https"):
+        raise ValueError(f"refusing non-http(s) URL: {str(url)[:80]!r}")
+    if context is not None:
+        return urllib.request.urlopen(req, timeout=timeout, context=context)
+    return urllib.request.urlopen(req, timeout=timeout)
+
+
 def _db_backup(force=False):
     """Snapshot the live sqlite DB to BACKUP_DIR/owctl-db-<ts>.db via VACUUM INTO
     (a consistent, self-contained copy even while the server runs). Keeps the 14
