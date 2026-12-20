@@ -44,7 +44,13 @@ def _shq(s: str) -> str:
 
 
 def build_add_cmds(tag: str, line: str) -> list:
-    """Build shell commands to add idempotent crontab entry."""
+    """Build shell commands to add idempotent crontab entry.
+
+    Audit 2026-12 (M-1/M-2): temp file is mktemp'd (never a predictable
+    /tmp/crontab_<tag> symlink target), 600 perms, cleaned on every path,
+    and the command chain ends with `exit $rc` so a failed filter/install
+    surfaces as a non-zero exit through _run_ssh instead of a silent no-op.
+    """
     if not TAG_RE.fullmatch(tag):
         raise HTTPException(400, "Invalid tag")
 
@@ -53,41 +59,42 @@ def build_add_cmds(tag: str, line: str) -> list:
 
     tag_marker = f"# owctl:{tag}"
 
-    # (a) Filter existing: Remove marker and the command line
-    # Use grep -v to filter out the marker and the exact command line
-    # (crontab -l 2>/dev/null | grep -vF {marker} | grep -vF {line}) > temp
-
-    temp_file = f"/tmp/crontab_{tag}"
-
-    cmd_filter = f"(crontab -l 2>/dev/null | grep -vF {_shq(tag_marker)} | grep -vF {_shq(line)}) > {temp_file}"
-
-    # (b) Append marker and command
-    cmd_append = f"echo {_shq(tag_marker)} >> {temp_file}; echo {_shq(line)} >> {temp_file}; crontab {temp_file} && rm {temp_file}"
-
-    # (c) Reload
+    ops = (
+        'tmp=$(mktemp /tmp/owctl-cron.XXXXXX) && '
+        f'( {{ (crontab -l 2>/dev/null | grep -vF {_shq(tag_marker)} | grep -vF {_shq(line)}; '
+        f'echo {_shq(tag_marker)}; echo {_shq(line)}) > "$tmp" && '
+        'chmod 600 "$tmp" && crontab "$tmp" ); '
+        'rc=$?; rm -f "$tmp"; exit $rc'
+    )
     cmd_reload = "/etc/init.d/cron restart 2>/dev/null || true"
 
-    return [cmd_filter, cmd_append, cmd_reload]
+    return [ops, cmd_reload]
 
 
 def build_remove_cmds(tag: str) -> list:
-    """Build shell commands to remove idempotent crontab entry."""
+    """Build shell commands to remove idempotent crontab entry.
+
+    Audit 2026-12 (M-1): the marker used to be shell-quoted INSIDE the
+    single-quoted awk program ($0=='# owctl:sync' -> awk syntax error, exit
+    2, silent no-op while the DB row was deleted anyway). The marker now
+    enters awk via -v, outside the quoted program. mktemp + `exit $rc` as
+    in build_add_cmds.
+    """
     if not TAG_RE.fullmatch(tag):
         raise HTTPException(400, "Invalid tag")
 
     tag_marker = f"# owctl:{tag}"
-    temp_file = f"/tmp/crontab_{tag}"
 
-    # Grep -v for marker and the line following it
-    # grep -vA1 does not work as expected for removing pairs.
-    # A safer way is to use awk or sed.
-    # awk '/marker/{getline; next} 1'
-
-    cmd_remove = f"(crontab -l 2>/dev/null | awk 'BEGIN {{skip=0}} $0=={_shq(tag_marker)} {{skip=1; next}} skip && /^[^#]/ {{skip=0; next}} {{print}}' > {temp_file}) && crontab {temp_file} && rm {temp_file}"
-
+    ops = (
+        'tmp=$(mktemp /tmp/owctl-cron.XXXXXX) && '
+        f'( crontab -l 2>/dev/null | awk -v m={_shq(tag_marker)} '
+        "'BEGIN {skip=0} $0==m {skip=1; next} skip && /^[^#]/ {skip=0; next} {print}' "
+        '> "$tmp" && chmod 600 "$tmp" && crontab "$tmp" ); '
+        'rc=$?; rm -f "$tmp"; exit $rc'
+    )
     cmd_reload = "/etc/init.d/cron restart 2>/dev/null || true"
 
-    return [cmd_remove, cmd_reload]
+    return [ops, cmd_reload]
 
 
 def read_crontab(dev: dict) -> dict:

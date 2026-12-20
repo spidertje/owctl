@@ -3374,7 +3374,13 @@ async def api_crontab_remove(request: Request):
             results.append({'device': dev['name'], 'ok': False, 'error': str(e)})
             fail_count += 1
     
-    # Delete DB row
-    owctl.execute("DELETE FROM cron_jobs WHERE tag=?", (tag,))
-    
+    # Delete DB row only when every targeted device confirmed removal (M-1):
+    # dropping the row on partial failure orphans live crontab lines.
+    if fail_count == 0:
+        owctl.execute("DELETE FROM cron_jobs WHERE tag=?", (tag,))
+    else:
+        results.append({"device": "*", "ok": False,
+                        "error": "cron_jobs row kept: removal failed on "
+                                 f"{fail_count} device(s); fix and retry"})
+
     return {'ok_count': ok_count, 'fail_count': fail_count, 'results': results}

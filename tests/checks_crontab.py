@@ -85,15 +85,40 @@ except Exception as e:
 # ---- build_add_cmds contains marker string '# owctl:sync' and _shq-quoted command ----
 print("\n=== build_add_cmds ===")
 cmds = owctl.build_add_cmds("sync", "0 5 * * * /usr/bin/backup")
-check("build_add_cmds returns 3 commands", len(cmds) == 3)
+check("build_add_cmds returns 2 commands (ops, reload)", len(cmds) == 2)
 check("cmd0 contains filter marker", "# owctl:sync" in cmds[0])
-check("cmd1 contains marker string", "# owctl:sync" in cmds[1])
-check("cmd1 contains _shq-quoted command", "0 5 * * * /usr/bin/backup" in cmds[1])
+check("cmd0 contains _shq-quoted command", "0 5 * * * /usr/bin/backup" in cmds[0])
+check("cmd0 uses mktemp (M-2: never a predictable /tmp path)",
+      "mktemp" in cmds[0] and "/tmp/crontab_" not in cmds[0])
+check("cmd0 propagates failure via exit $rc", "exit $rc" in cmds[0])
 # assert a hostile single quote inside line never appears unescaped outside quotes
 hostile_line = "echo 'test' and more"
 cmtms = owctl.build_add_cmds("hostile_q", hostile_line)
 # The single quote should be doubled via _shq so it doesn't break out of quotes
-check("hostile single quote is _shq-quoted", "''" in cmtms[1] or "\\'" in cmtms[1])
+check("hostile single quote is _shq-quoted", "''" in cmtms[0] or "\\'" in cmtms[0])
+
+# ---- build_remove_cmds (M-1 regression: quoted marker inside awk program
+# broke the filter -> silent no-op while the DB row was deleted) ----
+print("\n=== build_remove_cmds ===")
+rcmds = owctl.build_remove_cmds("sync")
+check("remove: 2 commands (ops, reload)", len(rcmds) == 2)
+check("remove: marker enters awk via -v, outside the quoted program",
+      "awk -v m='# owctl:sync'" in rcmds[0])
+check("remove: no nested-quote marker inside the program", "$0=='" not in rcmds[0])
+check("remove: mktemp, no predictable /tmp path",
+      "mktemp" in rcmds[0] and "/tmp/crontab_" not in rcmds[0])
+# shell-validity: run the built pipeline against a shadowed crontab() function
+import subprocess as _sp
+_probe = (
+    "crontab() { if [ \"$1\" = \"-l\" ]; then printf '%s\\n' "
+    "'* * * * * echo x  # owctl:sync' '@reboot echo keep'; fi; return 0; }; " + rcmds[0]
+)
+_r = _sp.run(["/bin/sh", "-c", _probe], capture_output=True, text=True)
+check("remove: pipeline exits 0 and clean crontab installed",
+      _r.returncode == 0, f"rc={_r.returncode} err={_r.stderr[:120]}")
+check("remove: temp cleaned (no leftover owctl-cron files)",
+      _sp.run(["/bin/sh", "-c", "ls /tmp/owctl-cron.* 2>/dev/null | wc -l"],
+              capture_output=True, text=True).stdout.strip() == "0")
 
 # ---- endpoints with monkeypatched owctl.do_cron_add/do_cron_remove/read_crontab ----
 print("\n=== Endpoint tests with monkeypatch ===")
@@ -117,6 +142,32 @@ check("DB line updated", jobs[0]["line"] == "0 7 * * * /usr/bin/task2", f"got {j
 print("\n--- Remove unknown tag 404 ---")
 resp = client.post("/api/crontab/remove", json={"tag": "no_such_tag"})
 check("unknown tag 404", resp.status_code == 404, f"got {resp.status_code}")
+
+# ---- M-1: cron_jobs row KEPT when removal fails on any device ----
+print("\n--- Remove partial failure keeps the row ---")
+owctl.execute("INSERT INTO devices(name,host,access,added_at) VALUES('cron-d1','10.9.9.1','ssh',?)", (owctl.now(),))
+owctl.execute("INSERT INTO devices(name,host,access,added_at) VALUES('cron-d2','10.9.9.2','ssh',?)", (owctl.now(),))
+_add_orig = owctl.do_cron_add
+owctl.do_cron_add = lambda dev, tag, line, apply=True: None
+resp = client.post("/api/crontab", json={"tag": "keepme", "line": "0 1 * * * echo x"})
+check("seed job via add endpoint", resp.status_code == 200, resp.text[:120])
+owctl.do_cron_add = _add_orig
+
+def _flaky_remove(dev, tag):
+    if dev["name"] == "cron-d2":
+        raise RuntimeError("simulated device failure")
+_rm_orig = owctl.do_cron_remove
+owctl.do_cron_remove = _flaky_remove
+resp = client.post("/api/crontab/remove", json={"tag": "keepme"})
+check("partial: fail_count=1", resp.json().get("fail_count") == 1, str(resp.json())[:200])
+check("partial: cron_jobs row KEPT",
+      owctl.q("SELECT 1 FROM cron_jobs WHERE tag='keepme'") != [])
+owctl.do_cron_remove = lambda dev, tag: None
+resp = client.post("/api/crontab/remove", json={"tag": "keepme"})
+check("full success: fail_count=0", resp.json().get("fail_count") == 0, str(resp.json())[:200])
+check("full success: row removed",
+      owctl.q("SELECT 1 FROM cron_jobs WHERE tag='keepme'") == [])
+owctl.do_cron_remove = _rm_orig
 
 # Observer 403 on POST /api/crontab with ALLOW_OPEN toggle
 print("\n--- Observer 403 ---")
