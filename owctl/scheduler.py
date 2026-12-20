@@ -11,6 +11,44 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+def _digest_tick(logger):
+    """One digest decision (M-5): advance digest_last_sent ONLY on a real
+    send. send_digest returns {'sent': False, 'reason': ...} instead of
+    raising, so advancing on failure used to suppress the digest for a
+    whole period with no trace."""
+    cadence = owctl.digest_schedule()
+    if cadence == "never":
+        return False
+    last = int(owctl.get_setting("digest_last_sent", "0") or "0")
+    if not owctl.digest_should_fire(cadence, last):
+        return False
+    try:
+        res = owctl.send_digest()
+    except Exception as e:
+        logger.warning("scheduled digest failed: %s", e)
+        return False
+    if isinstance(res, dict) and res.get("sent"):
+        owctl.set_setting("digest_last_sent", str(int(time.time())))
+        return True
+    logger.warning("scheduled digest not sent (%s): retrying next cycle",
+                   (res or {}).get("reason", "unknown"))
+    return False
+
+
+def _restore_heartbeat_state(logger):
+    """M-7: seed _HEARTBEAT_STATE from each device's latest heartbeat row so a
+    daemon restart does not treat known devices as first-seen (which strands
+    open offline_events). Never raises."""
+    try:
+        for r in owctl.q("SELECT device_id, online FROM device_heartbeats "
+                         "WHERE id IN (SELECT MAX(id) FROM device_heartbeats GROUP BY device_id)"):
+            owctl._HEARTBEAT_STATE[r["device_id"]] = bool(r["online"])
+        if owctl._HEARTBEAT_STATE:
+            logger.info("heartbeat state restored for %d devices", len(owctl._HEARTBEAT_STATE))
+    except Exception as e:
+        logger.warning("heartbeat state restore failed (first cycle treats devices as first-seen): %s", e)
+
+
 def _scheduler():
     """Background loop: digest, DB backup, retention, device audits.
 
@@ -19,6 +57,11 @@ def _scheduler():
     Exits promptly on _shutdown_event (SIGTERM/Ctrl-C).
     """
     logger = logging.getLogger("owctl")
+    # M-7: _HEARTBEAT_STATE is in-memory; without this restore, the first
+    # observation after a daemon restart counts as first-seen and an offline
+    # event opened before the restart is never closed (stale 'offline' until
+    # the 90-day retention prune).
+    _restore_heartbeat_state(logger)
     cycle = 0
     while not owctl._shutdown_event.is_set():
         cycle += 1
@@ -29,15 +72,7 @@ def _scheduler():
         #    manual POST /api/digest uses. Wrapped so a failure never raises
         #    into the scheduler loop.
         try:
-            cadence = owctl.digest_schedule()
-            if cadence != "never":
-                last = int(owctl.get_setting("digest_last_sent", "0") or "0")
-                if owctl.digest_should_fire(cadence, last):
-                    try:
-                        owctl.send_digest()
-                    except Exception as e:
-                        logger.warning("scheduled digest failed: %s", e)
-                    owctl.set_setting("digest_last_sent", str(int(time.time())))
+            _digest_tick(logger)
         except Exception as e:
             logger.warning("digest check failed: %s", e)
         # 2) maintenance: DB backup + retention, every cycle
@@ -59,8 +94,6 @@ def _scheduler():
                 st = owctl.gather(dev)
                 owctl.record_heartbeat(dev, True)
                 owctl.execute("UPDATE devices SET status='online', last_checked=? WHERE id=?", (owctl.now(), dev["id"]))
-                owctl.apply_findings(dev, st)
-                owctl._ddns_apply(dev, st)
                 online += 1
             except Exception as e:
                 offline += 1
@@ -70,6 +103,15 @@ def _scheduler():
                     owctl.execute("UPDATE devices SET status='offline' WHERE id=?", (dev["id"],))
                 except Exception as e2:
                     logger.warning("audit: %s offline bookkeeping failed: %s", dev.get("name"), e2)
+            else:
+                # M-6: post-audit side effects must not flip a reachable
+                # device to offline — only gather/status-write failures do.
+                try:
+                    owctl.apply_findings(dev, st)
+                    owctl._ddns_apply(dev, st)
+                except Exception as e:
+                    logger.warning("audit: %s post-pass failed (device stays online): %s",
+                                   dev.get("name"), e)
         logger.info("scheduler cycle %d: audit done — %d online, %d offline", cycle, online, offline)
         # 4) analyst S1 pass (docs/AI-ANALYSER.md). Guarded like everything
         #    else here: a digest bug must never kill the daemon thread.

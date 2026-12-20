@@ -134,6 +134,48 @@ check("dry_run does not call SMTP", smtp_touched["n"] == 0, f"called {smtp_touch
 check("dry_run returns body", "gw-edge" in r3.get("body", ""), str(r3))
 check("dry_run subject", "OpenWrt Fleet Digest" in r3.get("subject", ""), str(r3))
 
+# (g) M-5 scheduler pin: a send_digest that reports sent:False must NOT
+#     consume the digest slot (it used to advance digest_last_sent anyway).
+import owctl.scheduler as _sched
+import logging as _lg
+owctl.set_setting("digest_schedule", "daily")
+owctl.set_setting("digest_last_sent", "0")
+_sched_send = owctl.send_digest
+owctl.send_digest = lambda: {"sent": False, "reason": "email channel not configured"}
+advanced = _sched._digest_tick(_lg.getLogger("owctl-test"))
+check("M-5: sent:False does not advance slot",
+      (not advanced) and owctl.get_setting("digest_last_sent", "0") in ("0", ""),
+      owctl.get_setting("digest_last_sent", ""))
+owctl.send_digest = lambda: {"sent": True}
+advanced = _sched._digest_tick(_lg.getLogger("owctl-test"))
+check("M-5: sent:True advances slot",
+      advanced and int(owctl.get_setting("digest_last_sent", "0") or 0) > 0,
+      owctl.get_setting("digest_last_sent", ""))
+owctl.send_digest = _sched_send
+owctl.set_setting("digest_last_sent", "0")
+
+# (h) M-7 pin: heartbeat state survives a simulated restart
+owctl.set_setting("digest_schedule", "never")
+did = owctl.execute("INSERT INTO devices(name,host,access,added_at) VALUES('hb-restart','10.9.8.7','ssh',?)",
+                    (owctl.now(),))
+dev = owctl.q("SELECT * FROM devices WHERE id=?", (did,))[0]
+owctl.execute("INSERT INTO device_heartbeats(device_id,ts,online) VALUES(?,?,0)", (did, owctl.now()))
+# an offline_event opened before the restart, still open:
+owctl.execute("INSERT INTO offline_events(device_id,device_name,went_offline) VALUES(?,?,?)",
+              (did, "hb-restart", owctl.now()))
+owctl._HEARTBEAT_STATE.pop(did, None)          # simulate process restart (no restore)
+owctl.record_heartbeat(dev, True)
+still_open = owctl.q("SELECT id FROM offline_events WHERE device_id=? AND went_online IS NULL", (did,))
+check("M-7 without restore: open event stays open (the bug)", len(still_open) == 1, str(len(still_open)))
+# device drops offline again, THEN the daemon restarts (latest heartbeat: offline)
+owctl.execute("INSERT INTO device_heartbeats(device_id,ts,online) VALUES(?,?,0)", (did, owctl.now()))
+owctl._HEARTBEAT_STATE.pop(did, None)          # restart again, WITH the restore
+_sched._restore_heartbeat_state(_lg.getLogger("owctl-test"))
+check("M-7: restore seeds offline state", owctl._HEARTBEAT_STATE.get(did) is False)
+owctl.record_heartbeat(dev, True)
+closed = owctl.q("SELECT id FROM offline_events WHERE device_id=? AND went_online IS NOT NULL", (did,))
+check("M-7 after restore: coming-back-online closes the event", len(closed) == 1, str(len(closed)))
+
 print(f"\n{ok}/{ok+fail} checks passed")
 if fail:
     sys.exit(1)
