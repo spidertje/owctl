@@ -511,9 +511,12 @@ _load_cred_key = _auditmod._load_cred_key
 _store_device_cred = _auditmod._store_device_cred
 _stored_device_cred = _auditmod._stored_device_cred
 CredKeyError = _auditmod.CredKeyError
+backfill_device_cred_encryption = _auditmod.backfill_device_cred_encryption
 # fail-closed boot probe (audit M-3): a set-but-malformed OWCTL_CRED_KEY must
 # stop startup loudly; running on silently-stored-plaintext is worse.
 _auditmod._validate_cred_key()
+# M-4: encrypt any pre-encryption-era plaintext device creds in place.
+_auditmod.backfill_device_cred_encryption()
 _uci_values = _auditmod._uci_values
 _uci_list_values = _auditmod._uci_list_values
 build_wifi_clone_cmds = _auditmod.build_wifi_clone_cmds

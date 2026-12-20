@@ -506,6 +506,40 @@ def _load_cred_key() -> bytes:
         return owctl._FALLBACK_CRED_KEY
 
 
+def backfill_device_cred_encryption():
+    """M-4: rows saved before at-rest encryption existed hold plaintext
+    credentials forever — encrypt them in place at startup. One-shot per row;
+    only writes when encryption actually produced an enc.v1. value."""
+    log = logging.getLogger("owctl")
+    try:
+        rows = owctl.q("SELECT id, ssh_password, luci_pass FROM devices")
+    except Exception as e:
+        log.warning("cred backfill skipped (devices read failed): %s", e)
+        return
+    fixed = 0
+    for r in rows:
+        sets, params = [], []
+        for col in ("ssh_password", "luci_pass"):
+            v = r[col] or ""
+            if v and not str(v).startswith(_ENC_PREFIX):
+                try:
+                    enc = _store_device_cred(v)
+                except CredKeyError as e:
+                    # boot probe should have caught this already; if we get
+                    # here, leave the row alone and stop, never half-migrate.
+                    log.warning("cred backfill aborted: %s", e)
+                    return
+                if str(enc).startswith(_ENC_PREFIX):
+                    sets.append(f"{col}=?")
+                    params.append(enc)
+        if sets:
+            owctl.execute(f"UPDATE devices SET {', '.join(sets)} WHERE id=?",
+                          params + [r["id"]])
+            fixed += 1
+    if fixed:
+        log.info("encrypted %d legacy plaintext device credential row(s) at rest", fixed)
+
+
 def _validate_cred_key():
     """Boot probe (audit M-3): with OWCTL_CRED_KEY set, prove it is usable
     BEFORE any credential can be written. Raises CredKeyError (kills boot)

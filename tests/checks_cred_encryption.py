@@ -96,8 +96,25 @@ try:
     check("16-byte key: store raises (no silent AES-128)", False, "returned without raising")
 except owctl.CredKeyError:
     check("16-byte key: store raises (no silent AES-128)", True)
+os.environ["OWCTL_CRED_KEY"] = base64.b64encode(secrets.token_bytes(32)).decode()
 
-# 7) boot refuses with a malformed OWCTL_CRED_KEY (subprocess: import must fail)
+# 6b) M-4: legacy plaintext device rows get encrypted in place at startup
+legacy_id = owctl.execute(
+    "INSERT INTO devices(name,host,ssh_password,luci_pass,added_at) VALUES('legacy','10.70.0.1',?,?,?)",
+    ("legacy-sshpw", "legacy-lucipw", owctl.now()))
+owctl.backfill_device_cred_encryption()
+row = owctl.q("SELECT ssh_password, luci_pass FROM devices WHERE id=?", (legacy_id,))[0]
+check("M-4: legacy ssh_password encrypted at rest", str(row["ssh_password"]).startswith(owctl._ENC_PREFIX))
+check("M-4: legacy luci_pass encrypted at rest", str(row["luci_pass"]).startswith(owctl._ENC_PREFIX))
+check("M-4: backfilled creds decrypt correctly",
+      owctl._stored_device_cred(row["ssh_password"]) == "legacy-sshpw"
+      and owctl._stored_device_cred(row["luci_pass"]) == "legacy-lucipw")
+owctl.backfill_device_cred_encryption()  # idempotent
+row2 = owctl.q("SELECT ssh_password FROM devices WHERE id=?", (legacy_id,))[0]
+check("M-4: second backfill does not double-wrap",
+      owctl._stored_device_cred(row2["ssh_password"]) == "legacy-sshpw")
+
+# 7) boot fails closed with a malformed OWCTL_CRED_KEY (subprocess: import must fail)
 import subprocess
 env = dict(os.environ)
 env["OWCTL_CRED_KEY"] = "not base64!!!"
