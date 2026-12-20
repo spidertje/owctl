@@ -141,7 +141,8 @@ def apply_guest_network(spec: dict) -> tuple:
 
     # Verify all devices exist in DB
     dev_ids = [d["id"] for d in devices]
-    rows = owctl.q("SELECT id FROM devices WHERE id IN ({})".format(",".join("?" * len(dev_ids))), tuple(dev_ids))
+    # placeholder-count f-string; ids bound as params
+    rows = owctl.q("SELECT id FROM devices WHERE id IN ({})".format(",".join("?" * len(dev_ids))), tuple(dev_ids))  # nosec B608
     found_ids = {r["id"] for r in rows}
     missing = [did for did in dev_ids if did not in found_ids]
     if missing:

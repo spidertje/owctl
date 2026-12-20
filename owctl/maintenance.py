@@ -64,8 +64,8 @@ def safe_urlopen(req, timeout=10, context=None):
     if urllib.parse.urlsplit(str(url)).scheme not in ("http", "https"):
         raise ValueError(f"refusing non-http(s) URL: {str(url)[:80]!r}")
     if context is not None:
-        return urllib.request.urlopen(req, timeout=timeout, context=context)
-    return urllib.request.urlopen(req, timeout=timeout)
+        return urllib.request.urlopen(req, timeout=timeout, context=context)  # nosec B310 (scheme checked above)
+    return urllib.request.urlopen(req, timeout=timeout)  # nosec B310 (scheme checked above)
 
 
 def _db_backup(force=False):
@@ -148,7 +148,8 @@ def _prune_retention():
             cut = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
             # Per-table isolation: one table's schema hiccup must not abort the rest.
             try:
-                owctl.execute(f"DELETE FROM {table} WHERE {ts_col} < ?", (cut,))
+                # table/ts_col are literals from the keep() calls below
+                owctl.execute(f"DELETE FROM {table} WHERE {ts_col} < ?", (cut,))  # nosec B608
             except sqlite3.OperationalError as exc:
                 logger.warning("retention prune skipped %s: %s", table, exc)
             return days

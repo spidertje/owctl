@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # ── state / constants (package level, patchable) ──
-HOST = os.environ.get("OWCTL_HOST", "0.0.0.0")
+HOST = os.environ.get("OWCTL_HOST", "0.0.0.0")  # nosec B104 (bind host configurable via OWCTL_HOST; LAN deployment model, documented in README)
 
 PORT = int(os.environ.get("OWCTL_PORT", "8090"))
 
@@ -240,7 +240,7 @@ def _gen_selfsigned(cert_path: str, key_path: str) -> None:
         ips += [ip for ip in cn_ips if ip not in ips]
         dns += [d for d in cn_names if d not in dns]
     host = (os.environ.get("OWCTL_HOST") or "").strip()
-    if host and host not in ("0.0.0.0", "::", "[::]"):
+    if host and host not in ("0.0.0.0", "::", "[::]"):  # nosec B104 (bind host configurable via OWCTL_HOST; LAN deployment model, documented in README)
         try:
             ipaddress.ip_address(host)  # raises ValueError for hostnames
             if host not in ips:
@@ -417,7 +417,7 @@ def _port_in_use():
     import socket as _sk
     s = _sk.socket(_sk.AF_INET, _sk.SOCK_STREAM)
     try:
-        s.bind((HOST if HOST not in ("", "0.0.0.0") else "127.0.0.1", PORT))
+        s.bind((HOST if HOST not in ("", "0.0.0.0") else "127.0.0.1", PORT))  # nosec B104 (bind host configurable via OWCTL_HOST; LAN deployment model, documented in README)
         return False
     except OSError:
         return True

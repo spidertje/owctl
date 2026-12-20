@@ -178,7 +178,7 @@ def radius_probe(cfg) -> dict:
             tables = {}
             for t in _FR_TABLES:
                 try:
-                    cur.execute(f"SELECT COUNT(*) AS n FROM `{t}`")
+                    cur.execute(f"SELECT COUNT(*) AS n FROM `{t}`")  # nosec B608 (t from _FR_TABLES constant)
                     tables[t] = int(cur.fetchone()["n"])
                 except Exception:
                     tables[t] = None

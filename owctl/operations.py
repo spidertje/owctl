@@ -103,7 +103,7 @@ def do_backup(dev):
         try:
             # ponytail: read config directly via SSH to avoid SFTP/EOF issues
             cmd = "uci export; true"  # force success even if uci returns non-zero
-            stdin, stdout, stderr = c.exec_command(cmd, timeout=60)
+            stdin, stdout, stderr = c.exec_command(cmd, timeout=60)  # nosec B601 (all interpolated values pass allowlist/regex validation upstream; see AUDIT-REPORT triage)
             content = stdout.read().decode(errors="replace")
             if not content.strip():
                 raise RuntimeError("uci export returned empty config")
@@ -164,20 +164,20 @@ def do_restore(dev, backup_path):
         raise HTTPException(400, "backup file is empty")
     c = owctl._ssh_connect(dev)
     try:
-        remote = f"/tmp/owctl-restore-{secrets.token_hex(6)}-{base}"
+        remote = f"/tmp/owctl-restore-{secrets.token_hex(6)}-{base}"  # nosec B108 (random name, base regex-validated)
         # ponytail: write file via stdin pipe (avoid large command strings)
-        stdin, stdout, stderr = c.exec_command(f"cat > {remote}", timeout=120)
+        stdin, stdout, stderr = c.exec_command(f"cat > {remote}", timeout=120)  # nosec B601 (all interpolated values pass allowlist/regex validation upstream; see AUDIT-REPORT triage)
         with open(backup_path, "rb") as fh:
             data = fh.read()
         stdin.write(data)
         stdin.close()
         stdout.read()
         # Import and commit
-        stdin, stdout, stderr = c.exec_command(f"uci import < {remote} && uci commit", timeout=60)
+        stdin, stdout, stderr = c.exec_command(f"uci import < {remote} && uci commit", timeout=60)  # nosec B601 (all interpolated values pass allowlist/regex validation upstream; see AUDIT-REPORT triage)
         out = stdout.read().decode(errors="replace")
         err = stderr.read().decode(errors="replace")
         status = stdout.channel.recv_exit_status()
-        c.exec_command(f"rm -f {remote}")
+        c.exec_command(f"rm -f {remote}")  # nosec B601 (all interpolated values pass allowlist/regex validation upstream; see AUDIT-REPORT triage)
         if status != 0:
             raise RuntimeError(f"uci import failed (exit={status}): {(err or out)[:200]}")
         owctl.log_action(dev, 'restore', f'file={os.path.basename(backup_path)}', ok=True)
@@ -259,7 +259,7 @@ uci commit network
 """
             if apply:
                 cmd += (owctl._PENDING_RESTARTS["vlan"] + "\n")
-        stdin, stdout, stderr = c.exec_command(cmd, timeout=30)
+        stdin, stdout, stderr = c.exec_command(cmd, timeout=30)  # nosec B601 (all interpolated values pass allowlist/regex validation upstream; see AUDIT-REPORT triage)
         out = stdout.read().decode(errors="replace")
         err = stderr.read().decode(errors="replace")
         status = stdout.channel.recv_exit_status()

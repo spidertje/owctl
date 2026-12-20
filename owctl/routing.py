@@ -716,7 +716,7 @@ def do_guest_wifi(dev, ssid, password, vlan_id=None, apply: bool = True, radio=N
     c = owctl._ssh_connect(dev)
     try:
         # Check if device has wireless
-        stdin, stdout, stderr = c.exec_command("uci show wireless 2>/dev/null | head -10", timeout=10)
+        stdin, stdout, stderr = c.exec_command("uci show wireless 2>/dev/null | head -10", timeout=10)  # nosec B601 (all interpolated values pass allowlist/regex validation upstream; see AUDIT-REPORT triage)
         out = stdout.read().decode()
         if "wifi-iface" not in out and "wifi-device" not in out:
             raise HTTPException(400, f"{dev['name']} has no wireless interface")
@@ -738,7 +738,7 @@ uci set wireless.{iface_name}.encryption={sq('psk2')}
 uci set wireless.{iface_name}.key={sq(password)}
 uci commit wireless
 uci commit firewall"""
-        stdin, stdout, stderr = c.exec_command(cmd, timeout=30)
+        stdin, stdout, stderr = c.exec_command(cmd, timeout=30)  # nosec B601 (all interpolated values pass allowlist/regex validation upstream; see AUDIT-REPORT triage)
         out = stdout.read().decode()
         err = stderr.read().decode()
         status = stdout.channel.recv_exit_status()
@@ -746,7 +746,7 @@ uci commit firewall"""
             raise RuntimeError(f"guest WiFi config failed: {(err or out)[:200]}")
         if apply:
             # Try to bring up wireless (may fail if radio not available)
-            c.exec_command("wifi up 2>/dev/null || true")
+            c.exec_command("wifi up 2>/dev/null || true")  # nosec B601 (all interpolated values pass allowlist/regex validation upstream; see AUDIT-REPORT triage)
         owctl.set_pending(dev, "wireless", apply)
         owctl.log_action(dev, 'guest_wifi', f'ssid={ssid}', ok=True)
         return {"ssid": ssid, "ok": True, "output": out[:300]}
@@ -781,7 +781,7 @@ def do_reboot(dev):
         raise HTTPException(400, "reboot requires SSH access on this device")
     c = owctl._ssh_connect(dev)
     try:
-        c.exec_command("reboot")
+        c.exec_command("reboot")  # nosec B601 (all interpolated values pass allowlist/regex validation upstream; see AUDIT-REPORT triage)
     finally:
         c.close()
     owctl.log_action(dev, 'reboot', 'reboot sent', ok=True)

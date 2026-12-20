@@ -533,7 +533,8 @@ def backfill_device_cred_encryption():
                     sets.append(f"{col}=?")
                     params.append(enc)
         if sets:
-            owctl.execute(f"UPDATE devices SET {', '.join(sets)} WHERE id=?",
+            # SET clause built only from literal column names above.
+            owctl.execute(f"UPDATE devices SET {', '.join(sets)} WHERE id=?",  # nosec B608
                           params + [r["id"]])
             fixed += 1
     if fixed:

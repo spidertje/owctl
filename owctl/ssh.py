@@ -98,7 +98,7 @@ def _ssh_connect(dev):
     c = paramiko.SSHClient()
     pin = _ssh_known_hosts_path()
     if os.environ.get("OWCTL_SSH_TRUST_ANY") == "1":
-        c.set_missing_host_key_policy(paramiko.AutoAddPolicy())  # test/ephemeral hosts
+        c.set_missing_host_key_policy(paramiko.AutoAddPolicy())  # test/ephemeral hosts  # nosec B507 (opt-in only: OWCTL_SSH_TRUST_ANY=1, documented; default path is TOFU key pinning)
     else:
         if os.path.exists(pin):
             try:
@@ -143,7 +143,7 @@ def _exec_capture(client, cmd, timeout=300):
     Returns (stdout, stderr, exit_status)."""
     chan = client.get_transport().open_session()
     chan.settimeout(timeout)  # without it recv_exit_status() can hang forever on a wedged device
-    chan.exec_command(cmd)
+    chan.exec_command(cmd)  # nosec B601 (all interpolated values pass allowlist/regex validation upstream; see AUDIT-REPORT triage)
     out_q, err_q = [], []
     # Cap output so a runaway remote command (cat a 200MB log) cannot OOM us.
     _CAP = 8 * 1024 * 1024

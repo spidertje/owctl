@@ -68,7 +68,7 @@ def _probe(ip):
             else:
                 # public IP: verified chain required (fail closed on rejection)
                 ctx = ssl.create_default_context()
-            with urllib.request.urlopen(req, timeout=3, context=ctx) as r:
+            with owctl.safe_urlopen(req, timeout=3, context=ctx) as r:
                 head = r.read(1024).decode(errors="replace").lower()
                 res["hints"].append("http:" + (r.headers.get("Server") or "no-server-header"))
                 if "luci" in head or "openwrt" in head:

@@ -90,9 +90,9 @@ def _luci_rpc(dev, method, obj=None, args=None):
                 else:
                     # public / unresolvable host — demand a verified chain
                     ctx = ssl.create_default_context()
-                r = urllib.request.urlopen(req, timeout=15, context=ctx)
+                r = owctl.safe_urlopen(req, timeout=15, context=ctx)
             else:
-                r = urllib.request.urlopen(req, timeout=15)
+                r = owctl.safe_urlopen(req, timeout=15)
             with r:
                 data = json.loads(r.read().decode())
             if data.get("error"):

@@ -517,7 +517,8 @@ def delete_device(did: int):
     if not owctl.q("SELECT id FROM devices WHERE id=?", (did,)):
         raise HTTPException(404, "device not found")
     for table in _DEVICE_SCOPED_TABLES:
-        owctl.execute(f"DELETE FROM {table} WHERE device_id=?", (did,))
+        # table names come from a module constant, device id is bound
+        owctl.execute(f"DELETE FROM {table} WHERE device_id=?", (did,))  # nosec B608
     owctl.execute("DELETE FROM devices WHERE id=?", (did,))
     # Drop the in-memory heartbeat state for this device so the dict doesn't
     # grow unboundedly as devices are added/removed over time.
@@ -1261,7 +1262,7 @@ async def apply_dhcp(request: Request):
                    "uci commit dhcp\n")
             if apply:
                 cmd += ("/etc/init.d/dnsmasq reload 2>/dev/null || /etc/init.d/odhcpd reload 2>/dev/null || true\n")
-        stdin, stdout, stderr = c.exec_command(cmd, timeout=30)
+        stdin, stdout, stderr = c.exec_command(cmd, timeout=30)  # nosec B601 (all interpolated values pass allowlist/regex validation upstream; see AUDIT-REPORT triage)
         out = stdout.read().decode(errors="replace")
         err = stderr.read().decode(errors="replace")
         status = stdout.channel.recv_exit_status()
@@ -1483,7 +1484,7 @@ async def apply_dns(request: Request):
         backend = "odhcpd" if re.search(r"^dhcp\.\w+\.dhcpv4='?server'?$", detect, re.M) else "dnsmasq"
         apply = d.get("apply") is not False
         cmd = owctl.build_dns_cmds(backend, detect, servers, search_domains, scope=scope, apply=apply)
-        stdin, stdout, stderr = c.exec_command(cmd, timeout=30)
+        stdin, stdout, stderr = c.exec_command(cmd, timeout=30)  # nosec B601 (all interpolated values pass allowlist/regex validation upstream; see AUDIT-REPORT triage)
         out = stdout.read().decode(errors="replace")
         err = stderr.read().decode(errors="replace")
         status = stdout.channel.recv_exit_status()
@@ -2014,7 +2015,7 @@ async def device_guest_wifi(request: Request, did: int):
             else:
                 # Discover guest sections via their type-declaration lines:
                 # wireless.guest_x=wifi-iface (one line per section).
-                stdin, stdout, stderr = c.exec_command(
+                stdin, stdout, stderr = c.exec_command(  # nosec B601 (all interpolated values pass allowlist/regex validation upstream; see AUDIT-REPORT triage)
                     "uci show wireless 2>/dev/null | grep -E '^wireless\\.guest_[A-Za-z0-9_]+=wifi-iface$'",
                     timeout=10)
                 out = stdout.read().decode()
@@ -2025,9 +2026,9 @@ async def device_guest_wifi(request: Request, did: int):
                         sections.append(m.group(1))
             for sec in sections:
                 # section name matched [A-Za-z0-9_]+ (or built from _uci_slug) — safe to interpolate
-                c.exec_command(f"uci delete wireless.{sec}")
+                c.exec_command(f"uci delete wireless.{sec}")  # nosec B601 (all interpolated values pass allowlist/regex validation upstream; see AUDIT-REPORT triage)
                 deleted.append(sec)
-            c.exec_command("uci commit wireless")
+            c.exec_command("uci commit wireless")  # nosec B601 (all interpolated values pass allowlist/regex validation upstream; see AUDIT-REPORT triage)
         finally:
             c.close()
         return {"ok": True, "action": "deleted", "sections": deleted}
@@ -2761,7 +2762,8 @@ async def users_update(uid: int, request: Request):
             raise HTTPException(status_code=400, detail=err)
         updates["password_hash"] = owctl._hash_password(pw)
     if updates:
-        owctl.execute(f"UPDATE users SET {', '.join(k+'=?' for k in updates)} WHERE id=?",
+        # SET fragment built from literal keys set by this function; values bound.
+        owctl.execute(f"UPDATE users SET {', '.join(k+'=?' for k in updates)} WHERE id=?",  # nosec B608
                 (*updates.values(), uid))
     if "password_hash" in updates:
         # credential changed: every existing session for this user is now stale
@@ -3114,7 +3116,7 @@ async def api_firmware_check(request: Request):
     # Determine which devices to check
     if device_ids:
         cur = owctl.q(
-            "SELECT * FROM devices WHERE id IN ({})".format(
+            "SELECT * FROM devices WHERE id IN ({})".format(  # nosec B608 (placeholder count only)
                 ",".join("?" for _ in device_ids)
             ),
             tuple(device_ids),
@@ -3185,7 +3187,7 @@ async def api_firmware_upgrade(request: Request):
     # Determine which devices to upgrade
     if device_ids:
         cur = owctl.q(
-            "SELECT * FROM devices WHERE id IN ({})".format(
+            "SELECT * FROM devices WHERE id IN ({})".format(  # nosec B608 (placeholder count only)
                 ",".join("?" for _ in device_ids)
             ),
             tuple(device_ids),

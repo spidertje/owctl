@@ -101,8 +101,9 @@ def record_status_snapshot(dev_row, st):
             return
         placeholders = ", ".join("?" * len(cols))
         owctl.execute(
-            f"INSERT INTO device_status({', '.join(cols)}) VALUES({placeholders}) "
-            f"ON CONFLICT(device_id) DO UPDATE SET {set_clause}",
+            # cols/placeholders/set_clause are internal literals, values bound.
+            f"INSERT INTO device_status({', '.join(cols)}) VALUES({placeholders}) "  # nosec B608
+            f"ON CONFLICT(device_id) DO UPDATE SET {set_clause}",  # nosec B608
             tuple(vals))
     except Exception:
         pass
