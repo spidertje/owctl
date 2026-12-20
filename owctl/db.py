@@ -269,6 +269,22 @@ def init_db():
         "CREATE INDEX IF NOT EXISTS idx_offline_device_ts ON offline_events(device_id, went_offline)",
         "CREATE INDEX IF NOT EXISTS idx_config_history_device_ts ON config_history(device_id, ts)",
         "CREATE INDEX IF NOT EXISTS idx_actions_ts ON owctl_actions(ts)",
+        # Retention-prune support (audit M-8a): every prune is DELETE WHERE
+        # <ts_col> < ?; composite (device_id, ts) indexes cannot serve it,
+        # so give the hot tables their own ts index.
+        "CREATE INDEX IF NOT EXISTS idx_traffic_ts ON traffic_samples(ts)",
+        "CREATE INDEX IF NOT EXISTS idx_heartbeats_ts ON device_heartbeats(ts)",
+        "CREATE INDEX IF NOT EXISTS idx_log_entries_ts ON log_entries(ts)",
+        "CREATE INDEX IF NOT EXISTS idx_device_logs_ts ON device_logs(ts)",
+        "CREATE INDEX IF NOT EXISTS idx_bandwidth_ts ON bandwidth_samples(ts)",
+        "CREATE INDEX IF NOT EXISTS idx_alert_log_ts ON alert_log(ts)",
+        "CREATE INDEX IF NOT EXISTS idx_config_hashes_ts ON config_hashes(ts)",
+        "CREATE INDEX IF NOT EXISTS idx_config_history_ts ON config_history(ts)",
+        "CREATE INDEX IF NOT EXISTS idx_ai_digest_ts ON ai_digest(ts)",
+        "CREATE INDEX IF NOT EXISTS idx_ai_findings_ts ON ai_findings(ts)",
+        "CREATE INDEX IF NOT EXISTS idx_ai_stories_ts ON ai_stories(ts)",
+        "CREATE INDEX IF NOT EXISTS idx_seen_sigs_ts ON seen_signatures(last_ts)",
+        "CREATE INDEX IF NOT EXISTS idx_sessions_exp ON sessions(exp)",
     ):
         try:
             execute(_idx)

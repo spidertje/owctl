@@ -23,8 +23,10 @@ import owctl  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 FAILS = 0
+TOTAL = 0
 def check(name, ok, detail=""):
-    global FAILS
+    global FAILS, TOTAL
+    TOTAL += 1
     if not ok:
         FAILS += 1
     print(("PASS " if ok else "FAIL ") + name + (f" :: {detail}" if detail and not ok else ""))
@@ -74,9 +76,29 @@ if last:
 # 7) the throttle constant is a sane 1-hour window
 check("BACKUP_MIN_INTERVAL_S is 1h", owctl.BACKUP_MIN_INTERVAL_S == 3600, str(owctl.BACKUP_MIN_INTERVAL_S))
 
+# ── M-8b: device config backup FILES are pruned too (per slug, keep 30) ────
+bdir = owctl.BACKUP_DIR
+paths = []
+for i in range(33):
+    p = os.path.join(bdir, f"devx-2026010{i % 9 + 1}-{i:06d}.conf")
+    with open(p, "w") as fh:
+        fh.write("uci export placeholder")
+    t = time.time() - (33 - i) * 10          # deterministic ordering
+    os.utime(p, (t, t))
+    paths.append(p)
+orphan = os.path.join(bdir, "lonely-20200101-000000.json")
+with open(orphan, "w") as fh:
+    fh.write("{}")
+removed = owctl._prune_backup_copies()
+left = [p for p in paths if os.path.exists(p)]
+check("M-8b: config backups pruned to 30 newest per slug", len(left) == 30, str(len(left)))
+check("M-8b: the 3 oldest were removed", all(not os.path.exists(p) for p in paths[:3]))
+check("M-8b: newest config backup survives", os.path.exists(paths[-1]))
+check("M-8b: single orphan copy survives", os.path.exists(orphan))
+
 print()
 if FAILS:
     print(f"=== {FAILS} check(s) FAILED ===")
     sys.exit(1)
-print("8/8 checks passed")
+print(f"{TOTAL} checks passed")
 print("ALL BACKUP-THROTTLE CHECKS PASSED")

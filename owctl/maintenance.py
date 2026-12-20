@@ -14,10 +14,20 @@ from fastapi.staticfiles import StaticFiles
 def _prune_backup_copies():
     """Keep only the 14 newest DB snapshot copies; delete the rest. Cheap
     (listdir + unlink) and runs on every backup cycle — even when the
-    snapshot itself is throttled — so the dir never grows unbounded."""
+    snapshot itself is throttled — so the dir never grows unbounded.
+
+    M-8b: device config backups ({slug}-{ts}.conf/.json, manual POST) were
+    never pruned — those files contain full 'uci export' (password hashes,
+    PSKs, WG keys) and grew on disk forever. Prune per device-slug: keep the
+    30 newest AND always keep the newest one so an old-but-only backup is
+    never destroyed under the operator."""
     removed = 0
+    try:
+        entries = os.listdir(owctl.BACKUP_DIR)
+    except OSError:
+        return 0
     copies = sorted(
-        (os.path.join(owctl.BACKUP_DIR, f) for f in os.listdir(owctl.BACKUP_DIR)
+        (os.path.join(owctl.BACKUP_DIR, f) for f in entries
          if f.startswith("owctl-db-") and f.endswith(".db")),
         key=os.path.getmtime, reverse=True)
     for old in copies[14:]:
@@ -26,6 +36,23 @@ def _prune_backup_copies():
             removed += 1
         except OSError:
             pass
+    groups = {}
+    for f in entries:
+        if f.startswith("owctl-db-"):
+            continue
+        if not f.endswith((".conf", ".json")):
+            continue
+        m = re.match(r"(.+)-\d{8}-\d{6}\.(conf|json)$", f)
+        groups.setdefault(m.group(1) if m else "__unparsed__", []).append(
+            os.path.join(owctl.BACKUP_DIR, f))
+    for slug, files in groups.items():
+        files.sort(key=os.path.getmtime, reverse=True)
+        for old in files[30:]:
+            try:
+                os.remove(old)
+                removed += 1
+            except OSError:
+                pass
     return removed
 
 
