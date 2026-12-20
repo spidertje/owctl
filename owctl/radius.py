@@ -19,6 +19,7 @@ from datetime import datetime
 import pymysql
 from fastapi import Request
 from pymysql.cursors import DictCursor
+from starlette.concurrency import run_in_threadpool
 
 import owctl  # shared namespace (patched names)
 
@@ -375,8 +376,11 @@ async def api_radius_config_put(request: Request):
 
 @owctl.app.post("/api/radius/config/test")
 async def api_radius_config_test(request: Request):
-    """Connect to the configured DB and verify the FreeRADIUS schema is there."""
-    return radius_probe(radius_cfg())
+    """Connect to the configured DB and verify the FreeRADIUS schema is there.
+
+    M-9: PyMySQL connect blocks — run in the threadpool so a dead DB host
+    (worst case a TCP timeout of tens of seconds) never stalls the loop."""
+    return await run_in_threadpool(radius_probe, radius_cfg())
 
 
 @owctl.app.get("/api/radius/status")

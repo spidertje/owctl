@@ -17,6 +17,7 @@ Env gates (defaults keep the feature OFF):
                      (channel send reuses digest_should_fire cadence logic)
 """
 import owctl  # shared namespace (patched names)
+from starlette.concurrency import run_in_threadpool
 
 import json, os, re, sqlite3, time
 import logging
@@ -760,20 +761,26 @@ async def api_analyst_config_put(request: Request):
 
 @owctl.app.post("/api/analyst/config/test")
 async def api_analyst_config_test(request: Request):
-    """Live probe: GET {base_url}/models — reachable + key valid?"""
-    cfg = analyst_cfg()
-    if not cfg["base_url"]:
-        raise owctl.HTTPException(status_code=400, detail="base_url is not set")
-    try:
-        req = urllib.request.Request(cfg["base_url"] + "/models")
-        if cfg.get("api_key"):
-            req.add_header("Authorization", "Bearer " + cfg["api_key"])
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            data = json.loads(resp.read().decode(errors="replace"))
-        models = [str(m.get("id", "")) for m in (data.get("data") or [])][:30]
-        return {"ok": True, "models": models}
-    except Exception as e:
-        return {"ok": False, "error": str(e)[:200]}
+    """Live probe: GET {base_url}/models — reachable + key valid?
+
+    M-9: urlopen blocks, so it runs in the threadpool like every other
+    blocking call — a dead/slow LLM endpoint must not stall the event loop.
+    """
+    def _probe():
+        cfg = analyst_cfg()
+        if not cfg["base_url"]:
+            raise owctl.HTTPException(status_code=400, detail="base_url is not set")
+        try:
+            req = urllib.request.Request(cfg["base_url"] + "/models")
+            if cfg.get("api_key"):
+                req.add_header("Authorization", "Bearer " + cfg["api_key"])
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                data = json.loads(resp.read().decode(errors="replace"))
+            models = [str(m.get("id", "")) for m in (data.get("data") or [])][:30]
+            return {"ok": True, "models": models}
+        except Exception as e:
+            return {"ok": False, "error": str(e)[:200]}
+    return await run_in_threadpool(_probe)
 
 
 @owctl.app.get("/api/analyst/findings")
