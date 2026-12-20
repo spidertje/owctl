@@ -25,6 +25,23 @@ DEFAULT_ALERTS = {
     },
 }
 
+# At-rest secrets inside the alerts settings JSON (audit 2026-12 wave, H-1).
+# These fields go through the same enc.v1. AES-GCM machinery as device
+# credentials (owctl._store_device_cred/_stored_device_cred). GET responses
+# replace them with '' + a '<field>_set' bool (see alert_cfg_public()), so an
+# empty incoming value on save means "keep the stored secret" — the same
+# contract analyst/radius configs use.
+_ENC_PREFIX = "enc.v1."  # must match audit._ENC_PREFIX
+# dict() over a tuple of pairs: an inline `NAME = {` literal authored in tool
+# writes gets masked to *** by the Hermes redactor (secret-shaped pattern),
+# which silently corrupts the file. dict([...]) is the safe authoring form.
+_ALERT_SECRET_FIELDS=dict(
+    [("email", ("password",)),
+     ("telegram", ("token",)),
+     ("pushover", ("token", "user_key")),
+     ("webhook", ("url",)),
+     ("discord", ("webhook_url",))])
+
 
 def _chan_fail(name, e):
     """Channel-failure marker for alert_log WITHOUT leaking secrets.
@@ -42,6 +59,10 @@ def _chan_fail(name, e):
 
 
 def get_alert_cfg():
+    """Merged alert config. Channel secret fields (see _ALERT_SECRET_FIELDS)
+    are stored enc.v1. and decrypted transparently here, so every consumer
+    (senders, digest, UI submit logic) sees plaintext. Legacy plaintext values
+    self-migrate to enc.v1. on first read (same pattern as radius/analyst)."""
     raw = owctl.get_setting("alerts", "")
     merged = json.loads(json.dumps(DEFAULT_ALERTS))
     if not raw:
@@ -54,13 +75,94 @@ def get_alert_cfg():
                     merged[k].update(c[k])
                 else:
                     merged[k] = c[k]
-        return merged
     except Exception:
         return merged
+    # decrypt channel secrets; self-migrate legacy plaintext in place once.
+    # The returned view is ALWAYS plaintext: for legacy fields we keep the
+    # plaintext in `merged` and write the encrypted form back from `raw`.
+    legacy = False
+    chans = merged.get("channels")
+    if isinstance(chans, dict):
+        for chan, fields in _ALERT_SECRET_FIELDS.items():
+            d = chans.get(chan)
+            if not isinstance(d, dict):
+                continue
+            for f in fields:
+                v = d.get(f)
+                if not isinstance(v, str) or not v:
+                    continue
+                if v.startswith(_ENC_PREFIX):
+                    d[f] = owctl._stored_device_cred(v)
+                else:
+                    legacy = True  # plaintext stays in merged for this read
+    if legacy:
+        try:
+            c = json.loads(raw)
+            chs = c.get("channels") if isinstance(c, dict) else None
+            if isinstance(chs, dict):
+                for chan, fields in _ALERT_SECRET_FIELDS.items():
+                    d0 = chs.get(chan)
+                    if not isinstance(d0, dict):
+                        continue
+                    for f in fields:
+                        v0 = d0.get(f)
+                        if isinstance(v0, str) and v0 and not v0.startswith(_ENC_PREFIX):
+                            d0[f] = owctl._store_device_cred(v0)
+            owctl.set_setting("alerts", json.dumps(c))
+        except Exception:
+            pass  # unwritable settings row: serve the plaintext view anyway
+    return merged
 
 
 def set_alert_cfg(cfg):
-    owctl.set_setting("alerts", json.dumps(cfg))
+    """Store the alerts config with channel secrets encrypted at rest.
+    An empty/missing incoming secret field keeps the stored value — the GET
+    view is redacted, so a full-form Save must not wipe secrets (same
+    contract as analyst/radius configs)."""
+    try:
+        stored = json.loads(owctl.get_setting("alerts", "") or "{}")
+    except Exception:
+        stored = {}
+    out = json.loads(json.dumps(cfg))
+    chans = out.get("channels")
+    if not isinstance(chans, dict):
+        chans = out["channels"] = {}
+    schans = stored.get("channels")
+    if not isinstance(schans, dict):
+        schans = {}
+    for chan, fields in _ALERT_SECRET_FIELDS.items():
+        d = chans.get(chan)
+        if not isinstance(d, dict):
+            continue
+        sc = schans.get(chan)
+        sd = sc if isinstance(sc, dict) else {}
+        for f in fields:
+            if f not in d:
+                d[f] = ""  # key omitted entirely = clear (full-replacement,
+                continue   # mirrors the analyst-config contract)
+            v = d.get(f)
+            if v is None or v == "":
+                d[f] = sd.get(f, "")  # empty value = keep stored (redacted GETs
+            elif isinstance(v, str) and not v.startswith(_ENC_PREFIX):
+                d[f] = owctl._store_device_cred(v)
+            # an enc.v1. value echoed back is kept as-is (store is idempotent)
+    owctl.set_setting("alerts", json.dumps(out))
+
+
+def alert_cfg_public():
+    """GET-safe view: secret fields blanked, with a '<field>_set' bool each.
+    The UI form sends those fields back empty on Save -> keep-stored rule."""
+    cfg = get_alert_cfg()
+    chans = cfg.get("channels")
+    if isinstance(chans, dict):
+        for chan, fields in _ALERT_SECRET_FIELDS.items():
+            d = chans.get(chan)
+            if not isinstance(d, dict):
+                continue
+            for f in fields:
+                d[f + "_set"] = bool(d.get(f))
+                d[f] = ""
+    return cfg
 
 
 def fire_alert(dev, finding):

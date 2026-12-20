@@ -538,6 +538,8 @@ _alertingmod = _owctl_il.import_module('owctl.alerting')
 DEFAULT_ALERTS = _alertingmod.DEFAULT_ALERTS
 get_alert_cfg = _alertingmod.get_alert_cfg
 set_alert_cfg = _alertingmod.set_alert_cfg
+alert_cfg_public = _alertingmod.alert_cfg_public
+_ALERT_SECRET_FIELDS = _alertingmod._ALERT_SECRET_FIELDS
 fire_alert = _alertingmod.fire_alert
 build_digest = _alertingmod.build_digest
 _owctl_sys.modules.pop('owctl.digest', None)

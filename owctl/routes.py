@@ -2563,7 +2563,9 @@ async def ack_finding(request: Request):
 
 @owctl.app.get("/api/alerts/config")
 def alerts_get():
-    return owctl.get_alert_cfg()
+    # Redacted view (H-1): secret channel fields never leave the server;
+    # each carries a '<field>_set' bool, empty on Save means keep stored.
+    return owctl.alert_cfg_public()
 
 
 @owctl.app.put("/api/alerts/config")
