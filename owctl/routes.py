@@ -2847,10 +2847,6 @@ async def users_me_password_change(request: Request):
     if not caller.get("password_hash") or not owctl._verify_password(current_password, caller["password_hash"]):
         raise HTTPException(status_code=400, detail="current password is incorrect")
     
-    # Validate new password length
-    if len(new_password) < 4:
-        raise HTTPException(status_code=400, detail="new password must be at least 4 characters")
-    
     # Update the caller's password — and kill every session for this user so
     # an old token cannot survive a credential change (login + self-change +
     # admin reset all invalidate sessions now).

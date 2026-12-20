@@ -152,13 +152,19 @@ def do_restore(dev, backup_path):
     if dev["access"] != "ssh":
         raise HTTPException(400, "restore requires SSH access on this device")
     backup_path = _resolve_backup_path(backup_path)
+    base = os.path.basename(backup_path)
+    # B108 hardening: owctl-generated backup names are slug+timestamp; enforce
+    # that here so no shell metacharacter can ride the filename, and make the
+    # remote /tmp staging name unpredictable (pre-creation/symlink races).
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,120}", base):
+        raise HTTPException(400, "backup file name contains unsafe characters")
     with open(backup_path, "r") as fh:
         content = fh.read()
     if not content.strip():
         raise HTTPException(400, "backup file is empty")
     c = owctl._ssh_connect(dev)
     try:
-        remote = f"/tmp/owctl-restore-{os.path.basename(backup_path)}"
+        remote = f"/tmp/owctl-restore-{secrets.token_hex(6)}-{base}"
         # ponytail: write file via stdin pipe (avoid large command strings)
         stdin, stdout, stderr = c.exec_command(f"cat > {remote}", timeout=120)
         with open(backup_path, "rb") as fh:

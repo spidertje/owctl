@@ -77,6 +77,13 @@ dev = {"id": 1, "name": "r1", "host": "127.0.0.1", "access": "ssh"}
 check("do_restore outside path -> 400 (before SSH)", code(lambda: owctl.do_restore(dev, secret)) == 400)
 check("do_restore /etc/shadow -> 400 (before SSH)", code(lambda: owctl.do_restore(dev, "/etc/shadow")) == 400)
 
+# 7. B108 hardening: even a file INSIDE the backups dir must not carry shell
+#    metacharacters in its name (it is interpolated into the remote cat/rm).
+evil = os.path.join(root, "evil;reboot.conf")
+with open(evil, "w") as fh:
+    fh.write("uci-placeholder")
+check("do_restore metacharacter filename -> 400", code(lambda: owctl.do_restore(dev, evil)) == 400)
+
 print(f"\n=== SUMMARY ===\n{passed}/{passed+failed} checks passed")
 print("ALL RESTORE-PATH CHECKS PASSED" if failed == 0 else "SOME CHECKS FAILED")
 os.system(f"rm -rf {os.environ['OWCTL_DATA']}")
