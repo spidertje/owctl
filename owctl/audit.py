@@ -463,12 +463,30 @@ _ENC_PREFIX = "enc.v1."
 _warned_key_in_db = False
 
 
+class CredKeyError(ValueError):
+    """Configured OWCTL_CRED_KEY is unusable (audit M-3, fail-closed)."""
+
+
 def _load_cred_key() -> bytes:
-    """32-byte key for device-credential encryption (AES-256)."""
+    """32-byte key for device-credential encryption (AES-256).
+
+    Fail-closed (audit M-3): a SET-but-malformed OWCTL_CRED_KEY (bad base64 or
+    wrong length) raises CredKeyError instead of silently downgrading to a
+    weaker cipher or plaintext. Never short-decode: AESGCM would accept 16/24
+    bytes and quietly use AES-128/192.
+    """
     global _warned_key_in_db
     env = (os.environ.get("OWCTL_CRED_KEY") or "").strip()
     if env:
-        return base64.b64decode(env)
+        try:
+            k = base64.b64decode(env, validate=True)
+        except Exception as e:
+            raise CredKeyError(
+                "OWCTL_CRED_KEY is not valid base64; fix or unset it") from e
+        if len(k) != 32:
+            raise CredKeyError(
+                f"OWCTL_CRED_KEY must decode to exactly 32 bytes (AES-256), got {len(k)}")
+        return k
     try:
         key = (owctl.get_setting("cred_key", "") or "").strip()
         if key:
@@ -488,21 +506,38 @@ def _load_cred_key() -> bytes:
         return owctl._FALLBACK_CRED_KEY
 
 
+def _validate_cred_key():
+    """Boot probe (audit M-3): with OWCTL_CRED_KEY set, prove it is usable
+    BEFORE any credential can be written. Raises CredKeyError (kills boot)
+    rather than letting the app run in a silent-plaintext state."""
+    if (os.environ.get("OWCTL_CRED_KEY") or "").strip():
+        _load_cred_key()
+
+
 def _store_device_cred(value: str) -> str:
     """Encrypt a credential for storage; returns the plaintext unchanged when
     encryption is unavailable so the app keeps working without `cryptography`.
-    Idempotent: an already-encrypted value passes through untouched."""
+    Idempotent: an already-encrypted value passes through untouched.
+
+    Fail-closed exception (audit M-3): a CONFIGURED-but-malformed OWCTL_CRED_KEY
+    raises CredKeyError instead of falling back to plaintext — a typo'd key must
+    loudly break saves, not silently disable at-rest encryption."""
     if not value:
         return value
     if isinstance(value, str) and value.startswith(_ENC_PREFIX):
         return value
     try:
+        key = _load_cred_key()  # raises CredKeyError for a bad configured key
+    except CredKeyError:
+        raise
+    except Exception:
+        key = b""
+    if not key:
+        logging.getLogger("owctl").warning(
+            "credential encryption unavailable (no key); storing device credential in plaintext")
+        return value
+    try:
         from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-        key = _load_cred_key()
-        if not key:
-            logging.getLogger("owctl").warning(
-                "credential encryption unavailable (no key); storing device credential in plaintext")
-            return value
         nonce = secrets.token_bytes(12)
         ct = AESGCM(key).encrypt(nonce, str(value).encode(), None)
         return _ENC_PREFIX + base64.b64encode(nonce + ct).decode()

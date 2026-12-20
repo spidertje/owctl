@@ -88,7 +88,7 @@ Useful env:
   Only set this if you understand the MITM trade-off.
 - `OWCTL_CRED_KEY` — base64 key (AES-256-GCM) that encrypts device credentials at rest (see Security model below).
 
-**Credential encryption**: Set `OWCTL_CRED_KEY` to a long base64 string in the environment. Without it, owctl auto-generates a key and stores it inside the data directory, so stored device credentials are obfuscated only — a DB+datadir reader can decrypt them. For real protection, keep the env key outside the data dir.
+**Credential encryption**: Set `OWCTL_CRED_KEY` to a long base64 string in the environment. Without it, owctl auto-generates a key and stores it inside the data directory, so stored device credentials are obfuscated only — a DB+datadir reader can decrypt them. For real protection, keep the env key outside the data dir. The env key must be base64 decoding to **exactly 32 bytes**; a malformed or wrong-length key aborts startup (fail-closed) instead of silently storing credentials in plaintext.
 
 ### Docker (experimental)
 

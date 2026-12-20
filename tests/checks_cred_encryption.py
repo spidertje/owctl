@@ -26,8 +26,10 @@ import owctl  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 FAILS = 0
+TOTAL = 0
 def check(name, ok, detail=""):
-    global FAILS
+    global FAILS, TOTAL
+    TOTAL += 1
     if not ok:
         FAILS += 1
     print(("PASS " if ok else "FAIL ") + name + (f" :: {detail}" if detail and not ok else ""))
@@ -80,9 +82,36 @@ os.environ["OWCTL_CRED_KEY"] = base64.b64encode(secrets.token_bytes(32)).decode(
 got = owctl._stored_device_cred(enc)
 check("wrong key: read returns '' without raising", got == "", repr(got))
 
+# 6) fail-closed configured key (audit M-3): malformed or short keys raise,
+#    they NEVER fall back to plaintext or a weaker cipher.
+os.environ["OWCTL_CRED_KEY"] = "not base64!!!"
+try:
+    owctl._store_device_cred("sneakyplaintext")
+    check("malformed key: store raises", False, "returned without raising")
+except owctl.CredKeyError:
+    check("malformed key: store raises CredKeyError", True)
+os.environ["OWCTL_CRED_KEY"] = base64.b64encode(secrets.token_bytes(16)).decode()
+try:
+    owctl._store_device_cred("sneakyplaintext")
+    check("16-byte key: store raises (no silent AES-128)", False, "returned without raising")
+except owctl.CredKeyError:
+    check("16-byte key: store raises (no silent AES-128)", True)
+
+# 7) boot refuses with a malformed OWCTL_CRED_KEY (subprocess: import must fail)
+import subprocess
+env = dict(os.environ)
+env["OWCTL_CRED_KEY"] = "not base64!!!"
+env["OWCTL_DATA"] = tempfile.mkdtemp()
+r = subprocess.run([sys.executable, "-c", "import owctl"], env=env,
+                   capture_output=True, text=True, cwd=BASE)
+check("boot fails closed with malformed key",
+      r.returncode != 0 and "CredKeyError" in (r.stderr + r.stdout),
+      f"rc={r.returncode}")
+os.environ["OWCTL_CRED_KEY"] = base64.b64encode(secrets.token_bytes(32)).decode()
+
 print()
 if FAILS:
     print(f"=== {FAILS} check(s) FAILED ===")
     sys.exit(1)
-print("13/13 checks passed")
+print(f"{TOTAL} checks passed")
 print("ALL CRED-ENCRYPTION CHECKS PASSED")
